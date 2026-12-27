@@ -38,9 +38,9 @@ func (q *Queue) start(ctx context.Context, job *batchv1.Job) error {
 		return fmt.Errorf("create the token of %s: %w", repository, err)
 	}
 	secret := tokenSecret(job, token)
-	_, err = q.secrets.Create(ctx, secret, metav1.CreateOptions{})
+	stored, err := q.secrets.Create(ctx, secret, metav1.CreateOptions{})
 	if apierrors.IsAlreadyExists(err) {
-		_, err = q.secrets.Update(ctx, secret, metav1.UpdateOptions{})
+		stored, err = q.secrets.Update(ctx, secret, metav1.UpdateOptions{})
 	}
 	if err != nil {
 		return fmt.Errorf("store the token of Job %s: %w", job.Name, err)
@@ -56,7 +56,19 @@ func (q *Queue) start(ctx context.Context, job *batchv1.Job) error {
 		if readErr != nil {
 			return errors.Join(errStartUnknown, err, readErr)
 		}
-		if state, _ := jobState(current); state == stateQueued || current.UID != job.UID {
+		if current.UID != job.UID {
+			return errors.Join(errStartUnknown, err)
+		}
+		if state, _ := jobState(current); state == stateQueued {
+			// A transport error may still be in flight. Only remove a token we
+			// wrote when the API server definitively rejected the start.
+			if !apierrors.IsForbidden(err) && !apierrors.IsInvalid(err) && !apierrors.IsUnauthorized(err) && !apierrors.IsConflict(err) {
+				return errors.Join(errStartUnknown, err)
+			}
+			opts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &stored.UID, ResourceVersion: &stored.ResourceVersion}}
+			if cleanup := q.secrets.Delete(ctx, job.Name, opts); cleanup != nil && !apierrors.IsNotFound(cleanup) {
+				return errors.Join(err, fmt.Errorf("delete Secret %s: %w", job.Name, cleanup))
+			}
 			return err
 		}
 		updated = current
