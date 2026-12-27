@@ -14,7 +14,6 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/rand"
 	"sigs.k8s.io/yaml"
 )
 
@@ -36,9 +35,8 @@ const (
 	defaultDeadlineSeconds = 3600
 	defaultTTLSeconds      = 24 * 3600
 
-	maxSlug      = 30
-	hashLength   = 16
-	suffixLength = 5
+	maxSlug    = 30
+	hashLength = 16
 )
 
 var (
@@ -103,10 +101,10 @@ func renovateContainer(job *batchv1.Job) int {
 
 // build returns the suspended Job of one run. The token comes from a Secret
 // with the same name, which is created when the Job starts.
-func (t *Template) build(repository string, trigger Trigger, now time.Time) *batchv1.Job {
+func (t *Template) build(repository, name string, trigger Trigger, now time.Time) *batchv1.Job {
 	job := t.job.DeepCopy()
 	hash := repositoryHash(repository)
-	job.Name = jobName(repository)
+	job.Name = name
 	job.GenerateName = ""
 	job.Namespace = ""
 
@@ -171,7 +169,7 @@ func repositoryHash(repository string) string {
 	return hex.EncodeToString(sum[:])[:hashLength]
 }
 
-func jobName(repository string) string {
+func jobName(repository, previousUID string) string {
 	_, name, _ := strings.Cut(strings.ToLower(repository), "/")
 	slug := regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(name, "-")
 	if len(slug) > maxSlug {
@@ -181,6 +179,6 @@ func jobName(repository string) string {
 	if slug = strings.Trim(slug, "-"); slug != "" {
 		parts = append(parts, slug)
 	}
-	parts = append(parts, repositoryHash(repository)[:8], rand.String(suffixLength))
+	parts = append(parts, repositoryHash(repository+":"+previousUID))
 	return strings.Join(parts, "-")
 }

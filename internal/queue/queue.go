@@ -12,6 +12,7 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
@@ -167,6 +168,42 @@ func (q *Queue) Enqueue(ctx context.Context, repository string, trigger Trigger)
 }
 
 func (q *Queue) enqueueLocked(ctx context.Context, repository string, trigger Trigger) (Outcome, error) {
+	const attempts = 5
+	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		outcome, err := q.tryEnqueue(ctx, repository, trigger)
+		if attempt == attempts || !apierrors.IsAlreadyExists(err) {
+			return outcome, err
+		}
+	}
+}
+
+// All enqueuers seeing the same history race to create the same successor.
+// Ignore predecessors with an existing successor, even on a timestamp tie.
+func nextName(repository string, jobs []batchv1.Job) string {
+	used := make(map[string]bool, len(jobs))
+	for i := range jobs {
+		used[jobs[i].Name] = true
+	}
+	var latest *batchv1.Job
+	for i := range jobs {
+		job := &jobs[i]
+		if used[jobName(repository, string(job.UID))] {
+			continue
+		}
+		if latest == nil || latest.CreationTimestamp.Before(&job.CreationTimestamp) || (latest.CreationTimestamp.Equal(&job.CreationTimestamp) && latest.Name < job.Name) {
+			latest = job
+		}
+	}
+	if latest == nil {
+		return jobName(repository, "")
+	}
+	return jobName(repository, string(latest.UID))
+}
+
+func (q *Queue) tryEnqueue(ctx context.Context, repository string, trigger Trigger) (Outcome, error) {
 	jobs, err := q.list(ctx, labelRepository+"="+repositoryHash(repository))
 	if err != nil {
 		return "", err
@@ -191,7 +228,7 @@ func (q *Queue) enqueueLocked(ctx context.Context, repository string, trigger Tr
 		}
 		return Rerun, q.annotate(ctx, running.Name, annotationRerun, string(trigger))
 	}
-	job := q.template.build(repository, trigger, time.Now())
+	job := q.template.build(repository, nextName(repository, jobs), trigger, time.Now())
 	if _, err := q.jobs.Create(ctx, job, metav1.CreateOptions{}); err != nil {
 		return "", fmt.Errorf("create Job %s: %w", job.Name, err)
 	}
