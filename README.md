@@ -32,6 +32,8 @@ Edits by bots are ignored, because Renovate edits its own issues and pull reques
 
 `jobs.template` is the path of a Job manifest with a container named `renovate`. [job.example.yaml](job.example.yaml) is a starting point. It reads Renovate's own configuration from a ConfigMap named `renovate-config`.
 
+The pinned full image runs as UID `12021` with group `0` and a read-only root filesystem. Keep the writable `/tmp` `emptyDir`: Renovate stores checkouts and its cache under `/tmp/renovate`, and the image redirects Go, npm and Cargo caches into `/tmp/containerbase/cache`. `fsGroup: 0` lets Renovate write to the volume without running as root. With `RENOVATE_BINARY_SOURCE=global`, Renovate uses the tools already in the image instead of installing them at runtime.
+
 The server sets the name, `suspend` and these variables of the `renovate` container:
 
 - `RENOVATE_PLATFORM`
