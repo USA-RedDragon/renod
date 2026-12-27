@@ -21,7 +21,7 @@ type ContainerConfig struct {
 	Image, User, WorkingDir, StopSignal string
 	Env, Entrypoint, Cmd                []string
 	Labels                              map[string]string
-	Healthcheck                         Healthcheck
+	Healthcheck                         Healthcheck         `json:",omitzero"`
 	Volumes, ExposedPorts               map[string]struct{} `json:",omitempty"`
 }
 

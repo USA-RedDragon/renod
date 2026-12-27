@@ -52,7 +52,7 @@ func (q *Runner) request(ticket runner.Ticket, image string, s settings) CreateR
 	}
 	return CreateRequest{ContainerConfig: ContainerConfig{
 		Image: image, User: "12021:0", WorkingDir: tempPath, StopSignal: "SIGTERM",
-		Entrypoint: []string{workerPath}, Cmd: []string{WorkerCommand}, Labels: q.labels(ticket), Healthcheck: Healthcheck{Test: []string{"NONE"}},
+		Entrypoint: []string{workerPath}, Cmd: []string{WorkerCommand}, Labels: q.labels(ticket),
 	}, HostConfig: h}
 }
 
@@ -74,7 +74,7 @@ func (q *Runner) owned(ticket runner.Ticket, c Container) bool {
 
 func hardened(c Container, want CreateRequest) bool {
 	cfg, h := c.Config, c.HostConfig
-	if c.Image != want.Image || cfg.User != want.User || !slices.Equal(cfg.Entrypoint, want.Entrypoint) || !slices.Equal(cfg.Cmd, want.Cmd) || !slices.Equal(cfg.Healthcheck.Test, want.Healthcheck.Test) {
+	if c.Image != want.Image || cfg.User != want.User || !slices.Equal(cfg.Entrypoint, want.Entrypoint) || !slices.Equal(cfg.Cmd, want.Cmd) || len(cfg.Healthcheck.Test) != 0 && !slices.Equal(cfg.Healthcheck.Test, []string{"NONE"}) {
 		return false
 	}
 	if h.Privileged || !h.ReadonlyRootfs || h.AutoRemove || h.Init || h.RestartPolicy.Name != "no" || len(h.CapAdd) > 0 || !permissions(h) {

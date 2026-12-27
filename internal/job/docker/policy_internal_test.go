@@ -28,6 +28,14 @@ func TestRootlessInspect(t *testing.T) {
 		t.Fatal("accepted extra network")
 	}
 	delete(c.NetworkSettings.Networks, "other")
+	c.Config.Healthcheck.Test = []string{"CMD", "unexpected"}
+	if hardened(c, want) {
+		t.Fatal("accepted additional image subprocess")
+	}
+	c.Config.Healthcheck.Test = []string{"NONE"}
+	if !hardened(c, want) {
+		t.Fatal("explicitly disabled healthcheck rejected")
+	}
 	h.CapDrop = h.CapDrop[:1]
 	if hardened(c, want) {
 		t.Fatal("accepted partial capability drop")
