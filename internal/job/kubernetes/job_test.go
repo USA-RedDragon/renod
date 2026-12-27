@@ -62,12 +62,17 @@ func TestExampleTemplate(t *testing.T) {
 	e := newEnv(t, 1)
 	e.restart(string(data), 1)
 	e.enqueue(repo, queue.TriggerManual, queue.Queued)
-	vars := e.jobs(repo)[0].Spec.Template.Spec.Containers[0].Env
+	j := e.jobs(repo)[0]
+	vars := j.Spec.Template.Spec.Containers[0].Env
 	if !slices.ContainsFunc(vars, func(v corev1.EnvVar) bool {
 		return v.Name == "RENOVATE_EXIT_CODE_FOR_ERRORS" && v.Value == "true"
 	}) {
 		t.Error("example template does not make Renovate return failures for repository aborts")
 	}
+	e.reconcile()
+	e.failWithReason(repo, policyReason)
+	e.reconcile()
+	_ = e.retryTime(repo)
 }
 
 func TestLegacyTemplateDoesNotOptIn(t *testing.T) {

@@ -1,6 +1,16 @@
 apiVersion: batch/v1
 kind: Job
+metadata:
+  annotations:
+    renovate-server/retry-on-rate-limit: "true"
 spec:
+  podFailurePolicy:
+    rules:
+      - action: FailJob
+        onExitCodes:
+          containerName: renovate
+          operator: In
+          values: [75]
   activeDeadlineSeconds: 3600
   ttlSecondsAfterFinished: 0
   template:

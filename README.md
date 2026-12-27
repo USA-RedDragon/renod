@@ -71,7 +71,23 @@ The server sets the name, `suspend` and these variables of the `renovate` contai
 
 If the manifest leaves them out, `backoffLimit` is 0, `activeDeadlineSeconds` is 3600, `ttlSecondsAfterFinished` is 0, `restartPolicy` is `Never` and the service account token is not mounted. GitHub tokens expire after an hour, so a longer deadline does not help.
 
-The example sets `RENOVATE_EXIT_CODE_FOR_ERRORS` to `"true"` on the worker. With Renovate 45.56.1, this opts into its experimental repository error exit codes. With the default `backoffLimit: 0`, a nonzero exit makes the Job fail and is counted as a failed run. This includes platform aborts such as GitHub rate limits (exit 4), but exit 4 also covers authentication and other platform errors. Onboarding, disabled and empty results still map to exit 0 unless Renovate separately reports an error. The server does not inject this variable or change existing templates; add it to your own worker environment to opt in, or set it to `"false"` to retain the legacy behavior. A custom worker command must preserve Renovate's exit status.
+The example sets `RENOVATE_EXIT_CODE_FOR_ERRORS` to `"true"` on the worker. With Renovate 45.56.1, this opts into its [experimental repository error exit codes](https://github.com/renovatebot/renovate/blob/45.56.1/docs/usage/self-hosted-configuration.md#exitcodeforerrors). These [repository results](https://github.com/renovatebot/renovate/blob/45.56.1/lib/workers/repository/error.ts#L129-L239) change a successful exit to a failed exit when no separate error-level message was logged:
+
+| Result | Exit without → with opt-in |
+| --- | --- |
+| `out-of-memory` | 0 → 3 |
+| `authentication-error`, `bad-credentials`, `integration-unauthorized`, `rate-limit-exceeded` | 0 → 4 |
+| `config-validation` (warning only), `config-secrets-exposed` | 0 → 5 |
+| `no-vulnerability-alerts`, `repository-changed`, `temporary-error` | 0 → 6 |
+| `external-host-error`, `lockfile-error`, `missing-api-credentials` | 0 → 7 |
+
+With the default `backoffLimit: 0`, a nonzero worker exit makes the Job a failed run. Onboarding, disabled, empty and forbidden results still map to exit 0 unless Renovate separately reports an error. Lookup warnings and nonfatal artifact warnings alone do not change the exit status. An inaccessible repository reported as `not-found` already fails with exit 1 because Renovate logs it at error level.
+
+The example's worker wrapper translates exit 4 to exit 75 only when Renovate's private JSON log also confirms `rate-limit-exceeded` for that repository. It passes other exits and the normal stdout/stderr logs through; it does not depend on a log collector. The Job opts in with `renovate-server/retry-on-rate-limit: "true"` and a single `FailJob` rule for exit 75 of the `renovate` container. The server checks that rule and the Job's `PodFailurePolicy` failure reason; it does not read Pods or logs. The example needs Kubernetes with `podFailurePolicy` enabled (beta from 1.26, stable from 1.31), and requires `restartPolicy: Never`, the server's default. The wrapper uses Node from the pinned Renovate image and retains that image's entrypoint.
+
+Each rate-limited attempt counts as a failure. A suspended retry Job stores its earliest start time and attempt number, so replacing the server or leader does not reset the delay or consume a worker slot. The first retry waits five minutes plus up to one minute of jitter; the second waits ten minutes plus jitter. After two retries the next sweep can try again. Renovate's result does not report GitHub's `Retry-After`. A newer webhook or manual request takes over the waiting retry and can start without its delay.
+
+The server does not add the exit-code variable, wrapper, opt-in annotation or policy to existing templates. It writes the reserved `renovate-server/not-before` and `renovate-server/retry-count` annotations only to delayed retry Jobs. For failure reporting without automatic retries, keep `RENOVATE_EXIT_CODE_FOR_ERRORS` and use the original command, without the wrapper, retry annotation or exit-75 policy. Leave the variable off to retain Renovate's original exit behavior. A custom worker command must preserve Renovate's exit status and must not use exit 75 with the retry policy unless that exit means a confirmed rate-limit abort.
 
 If GitHub is unavailable, the server keeps the Secret and retries revocation once a minute until the token expires. A requested rerun can start in the meantime. The server enables `ttlSecondsAfterFinished` only after deleting the Secret and queueing any requested rerun. Kubernetes measures the TTL from the time the Job finished. The default of 0 keeps no finished Jobs, so collect the pod logs elsewhere, or set a number of seconds in the manifest to keep them longer.
 
