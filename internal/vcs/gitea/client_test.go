@@ -10,6 +10,7 @@ import (
 
 	"github.com/USA-RedDragon/renovate-server/internal/filter"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs/forgeapi"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs/gitea"
 )
 
@@ -27,7 +28,7 @@ func metadata(root, name string, id int) string {
 	return fmt.Sprintf(`{"id":%d,"full_name":%q,"clone_url":%q,"fork":false,"archived":false,"empty":false,"mirror":false,"has_pull_requests":true,"permissions":{"pull":true,"push":true}}`, id, name, root+"/"+name+".git")
 }
 
-func client(t *testing.T, handle func(http.ResponseWriter, *http.Request, string)) *gitea.Client {
+func client(t *testing.T, handle func(http.ResponseWriter, *http.Request, string)) *forgeapi.Client {
 	t.Helper()
 	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "token "+token || r.Method != http.MethodGet {
@@ -42,7 +43,7 @@ func client(t *testing.T, handle func(http.ResponseWriter, *http.Request, string
 		handle(w, r, "https://"+r.Host+"/forge")
 	}))
 	t.Cleanup(s.Close)
-	c := gitea.New(s.URL+"/forge/", token, hookKey, filter.NewWithNames([]string{"example-org/*"}, false, gitea.Names()), s.Client())
+	c := gitea.Protocol().New(s.URL+"/forge/", token, hookKey, filter.NewWithNames([]string{"example-org/*"}, false, gitea.Protocol().Names()), s.Client())
 	if id, err := c.Identify(t.Context()); err != nil || id != 7 {
 		t.Fatalf("identity: %d %v", id, err)
 	}

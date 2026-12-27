@@ -11,6 +11,8 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/config"
 	"github.com/USA-RedDragon/renovate-server/internal/filter"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs/forgejo"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs/gitea"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs/github"
 )
 
@@ -48,7 +50,9 @@ func selectProvider(ctx context.Context, cfg *config.Config, manual bool) (*prov
 	}
 	switch cfg.Provider {
 	case config.ProviderGitea:
-		return giteaProvider(cfg, manual)
+		return forgeProvider(cfg, manual, cfg.Gitea, gitea.Protocol())
+	case config.ProviderForgejo:
+		return forgeProvider(cfg, manual, cfg.Forgejo, forgejo.Protocol())
 	case config.ProviderGitHub:
 		return githubProvider(cfg, manual)
 	default:

@@ -1,4 +1,4 @@
-package gitea
+package forgeapi
 
 import (
 	"context"
@@ -61,7 +61,7 @@ type delivery struct {
 // Preflight accepts only native signed JSON deliveries.
 func (c *Client) Preflight(h http.Header) (vcs.Delivery, bool) {
 	media, _, err := mime.ParseMediaType(h.Get("Content-Type"))
-	sig := h.Values("X-Gitea-Signature")
+	sig := h.Values(c.protocol.Signature)
 	if err != nil || media != "application/json" || len(sig) != 1 || len(sig[0]) != hex.EncodedLen(sha256.Size) || len(c.secret) == 0 {
 		return nil, false
 	}
@@ -69,7 +69,7 @@ func (c *Client) Preflight(h http.Header) (vcs.Delivery, bool) {
 	if _, err := hex.Decode(d.signature[:], []byte(sig[0])); err != nil {
 		return nil, false
 	}
-	events, types := h.Values("X-Gitea-Event"), h.Values("X-Gitea-Event-Type")
+	events, types := h.Values(c.protocol.Event), h.Values(c.protocol.EventType)
 	if len(events) == 1 && len(types) == 1 && events[0] == types[0] {
 		switch events[0] {
 		case pushEvent, issueEvent, pullEvent:

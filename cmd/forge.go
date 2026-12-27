@@ -15,13 +15,12 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/config"
 	"github.com/USA-RedDragon/renovate-server/internal/filter"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/gitea"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs/forgeapi"
 )
 
-func giteaProvider(cfg *config.Config, manual bool) (*provider, error) {
-	g := cfg.Gitea
-	platform := gitea.Platform(g.Endpoint)
-	names := gitea.Names()
+func forgeProvider(cfg *config.Config, manual bool, g config.Forge, protocol forgeapi.Protocol) (*provider, error) {
+	platform := protocol.Platform(g.Endpoint)
+	names := protocol.Names()
 	f := filter.NewWithNames(cfg.Repositories, cfg.Forks, names)
 	p := &provider{platform: platform, names: names, filter: f, valid: f.Allows, binding: vcs.NewBinding(platform, "", false), timeout: 4 * time.Second}
 	if manual {
@@ -31,10 +30,10 @@ func giteaProvider(cfg *config.Config, manual bool) (*provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	client := gitea.New(platform.Endpoint, g.Token, g.WebhookSecret, f, httpClient)
+	client := protocol.New(platform.Endpoint, g.Token, g.WebhookSecret, f, httpClient)
 	p.principal = func(ctx context.Context) (int64, error) {
 		id, err := client.Identify(ctx)
-		if errors.Is(err, gitea.ErrAuth) {
+		if errors.Is(err, forgeapi.ErrAuth) {
 			return 0, fmt.Errorf("%w: %w", errPermanentProvider, err)
 		}
 		return id, err

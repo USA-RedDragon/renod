@@ -40,6 +40,8 @@ func forbidden(p packageInfo, dep string) bool {
 		return false
 	}
 	switch {
+	case (path == vcs+"/gitea" || path == vcs+"/forgejo") && dep == vcs+"/forgeapi":
+		return false
 	case strings.HasPrefix(path, vcs+"/") && dep == vcs+"/vcstest":
 		return p.ForTest == ""
 	case strings.HasPrefix(dep, vcs+"/"), strings.HasPrefix(dep, job+"/"):

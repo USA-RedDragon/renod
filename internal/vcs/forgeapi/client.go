@@ -1,5 +1,5 @@
-// Package gitea implements the native Gitea API and webhook protocol.
-package gitea
+// Package forgeapi implements the shared Gitea and Forgejo v1 wire protocol.
+package forgeapi
 
 import (
 	"context"
@@ -18,10 +18,18 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 )
 
+// Protocol pairs a Renovate platform with its native delivery headers.
+type Protocol struct {
+	Name      string
+	Signature string
+	Event     string
+	EventType string
+}
+
 var pathPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
 
 // Names accepts one owner and one repository, with no traversal segments.
-func Names() vcs.Names {
+func (Protocol) Names() vcs.Names {
 	return vcs.Names{Canonical: strings.ToLower, Valid: func(name string) bool {
 		owner, repo, _ := strings.Cut(name, "/")
 		return pathPattern.MatchString(name) && owner != "." && owner != ".." && repo != "." && repo != ".."
@@ -29,12 +37,13 @@ func Names() vcs.Names {
 }
 
 // Platform passes the instance root rather than the REST API URL to Renovate.
-func Platform(endpoint string) vcs.Platform {
-	return vcs.Platform{Name: "gitea", Endpoint: strings.TrimRight(endpoint, "/") + "/", Deadline: time.Hour}
+func (p Protocol) Platform(endpoint string) vcs.Platform {
+	return vcs.Platform{Name: p.Name, Endpoint: strings.TrimRight(endpoint, "/") + "/", Deadline: time.Hour}
 }
 
 // Client uses one dedicated account for discovery, actor checks and runs.
 type Client struct {
+	protocol    Protocol
 	root, token string
 	secret      []byte
 	filter      *filter.Filter
@@ -43,10 +52,10 @@ type Client struct {
 }
 
 // New prepares an API client that will not follow redirects.
-func New(endpoint, token, secret string, f *filter.Filter, client *http.Client) *Client {
+func (p Protocol) New(endpoint, token, secret string, f *filter.Filter, client *http.Client) *Client {
 	transport := *client
 	transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Client{root: strings.TrimRight(endpoint, "/"), token: token, secret: []byte(secret), filter: f, http: &transport}
+	return &Client{protocol: p, root: strings.TrimRight(endpoint, "/"), token: token, secret: []byte(secret), filter: f, http: &transport}
 }
 
 // Identify records the authenticated bot ID before serving traffic.
@@ -107,7 +116,7 @@ type repository struct {
 }
 
 func (c *Client) metadata(r repository) (vcs.Repository, error) {
-	if r.ID <= 0 || !Names().Valid(r.FullName) || r.Fork == nil {
+	if r.ID <= 0 || !c.protocol.Names().Valid(r.FullName) || r.Fork == nil {
 		return vcs.Repository{}, errors.New("incomplete repository metadata")
 	}
 	if r.CloneURL != c.root+"/"+r.FullName+".git" {

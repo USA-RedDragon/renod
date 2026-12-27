@@ -14,7 +14,7 @@ import (
 
 func TestForgeProvider(t *testing.T) {
 	t.Parallel()
-	for _, provider := range []string{config.ProviderGitea} {
+	for _, provider := range []string{config.ProviderGitea, config.ProviderForgejo} {
 		t.Run(provider, func(t *testing.T) {
 			t.Parallel()
 			s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -25,7 +25,7 @@ func TestForgeProvider(t *testing.T) {
 			}))
 			defer s.Close()
 			f := config.Forge{Endpoint: s.URL + "/git", Token: "scoped", WebhookSecret: "signed"}
-			cfg := &config.Config{Provider: provider, Repositories: []string{fixtureRepo}, Gitea: f}
+			cfg := &config.Config{Provider: provider, Repositories: []string{fixtureRepo}, Gitea: f, Forgejo: f}
 			manual, err := cmd.Select(t.Context(), cfg, true)
 			if err != nil {
 				t.Fatal(err)
@@ -37,12 +37,12 @@ func TestForgeProvider(t *testing.T) {
 				t.Fatal("trusted an unknown CA")
 			}
 			f.CAFile = fileFixture(t, "invalid.pem", "not a certificate")
-			cfg.Gitea = f
+			cfg.Gitea, cfg.Forgejo = f, f
 			if _, err = cmd.Select(t.Context(), cfg, false); err == nil {
 				t.Fatal("accepted malformed CA")
 			}
 			f.CAFile = fileFixture(t, "test.pem", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw})))
-			cfg.Gitea = f
+			cfg.Gitea, cfg.Forgejo = f, f
 			selected, err := cmd.Select(t.Context(), cfg, false)
 			if err != nil {
 				t.Fatal(err)
