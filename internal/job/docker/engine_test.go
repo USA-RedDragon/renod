@@ -113,3 +113,21 @@ func TestEngineNoRedirect(t *testing.T) {
 		t.Error("ignored cancellation")
 	}
 }
+func TestPodmanStoreIdentity(t *testing.T) {
+	t.Parallel()
+	check := func(id, root string) string {
+		engine := wireEngine(t, func(w http.ResponseWriter, r *http.Request) {
+			values := map[string]string{versionPath: `{"ApiVersion":"1.44","Components":[{"Name":"Podman Engine"}]}`, pingPath: "OK", infoPath: `{"ID":"` + id + `","DockerRootDir":"` + root + `","Driver":"vfs","Name":"example-host","Rootless":true}`}
+			_, _ = io.WriteString(w, values[r.URL.Path])
+		})
+		key, err := engine.Check(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	first := check("one", "/store")
+	if first == "" || first != check("two", "/store") || first == check("one", "/other") {
+		t.Fatal("Podman generates a random compatibility ID on every request; bind to its persistent store")
+	}
+}

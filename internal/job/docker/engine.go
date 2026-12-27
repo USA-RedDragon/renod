@@ -114,7 +114,10 @@ func supportsAPI(value string, minimum bool) bool {
 }
 
 func (e *Engine) Check(ctx context.Context) (string, error) {
-	var version struct{ APIVersion, MinAPIVersion string }
+	var version struct {
+		APIVersion, MinAPIVersion string
+		Components                []struct{ Name string }
+	}
 	if err := e.request(ctx, http.MethodGet, "/version", nil, &version); err != nil {
 		return "", err
 	}
@@ -128,9 +131,21 @@ func (e *Engine) Check(ctx context.Context) (string, error) {
 	if strings.TrimSpace(ping) != "OK" {
 		return "", errors.New("docker ping failed")
 	}
-	var info struct{ ID string }
+	var info struct {
+		ID, Name, Driver, DockerRootDir string
+		Rootless                        bool
+	}
 	if err := e.request(ctx, http.MethodGet, apiPrefix+"/info", nil, &info); err != nil {
 		return "", err
+	}
+	for _, part := range version.Components {
+		if part.Name == "Podman Engine" {
+			if !info.Rootless || !filepath.IsAbs(info.DockerRootDir) || info.Name == "" || info.Driver == "" {
+				return "", errors.New("rootless Podman storage identity required")
+			}
+			// Podman generates a fresh compatibility ID for each info response.
+			return fmt.Sprintf("podman:%q:%q:%q", info.Name, info.Driver, info.DockerRootDir), nil
+		}
 	}
 	if strings.TrimSpace(info.ID) == "" {
 		return "", errors.New("missing docker engine identity")
