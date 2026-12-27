@@ -42,6 +42,7 @@ func (c *Client) discard(ctx context.Context, credential vcs.Credential) {
 		c.pending[credential] = previous
 	} else {
 		c.pending[credential] = pendingRelease{unsaved: true, deferred: deferred}
+		c.publishPendingRevocations()
 	}
 	var done chan struct{}
 	if c.store != nil && !c.draining {
@@ -109,6 +110,7 @@ func (c *Client) sharedPending(ctx context.Context) []vcs.Credential {
 		slog.ErrorContext(ctx, "Could not read pending token releases")
 		return nil
 	}
+	c.observeSharedPending(entries)
 	return entries
 }
 
@@ -156,12 +158,17 @@ func (c *Client) recordPending(add, remove []vcs.Credential, saved bool) {
 	defer c.revokeMu.Unlock()
 	for _, cred := range remove {
 		delete(c.pending, cred)
+		delete(c.sharedPendingMetrics, cred)
 	}
 	for _, cred := range add {
 		state := c.pending[cred]
 		state.unsaved = false
 		c.pending[cred] = state
+		if c.sharedPendingMetrics != nil {
+			c.sharedPendingMetrics[cred] = struct{}{}
+		}
 	}
+	c.publishPendingRevocations()
 	for _, state := range c.pending {
 		if state.unsaved {
 			c.blocked = c.blocked || !saved

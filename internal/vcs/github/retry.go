@@ -209,6 +209,10 @@ func (c *Client) RunLocalRetries(ctx context.Context) {
 
 // RunRevocations recovers pending releases on election and while leading.
 func (c *Client) RunRevocations(ctx context.Context) {
+	if c.metrics != nil {
+		c.beginRevocationMetrics(ctx.Done())
+		defer c.endRevocationMetrics()
+	}
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for {

@@ -13,7 +13,7 @@ type Observer interface {
 	ObserveVCSRequest(provider, outcome string)
 	ObserveGitHubAppQuota(remaining uint64)
 	RecordTransientCredentialReleaseFailure()
-	AddTransientCredentialReleasesPending(delta int)
+	SetTransientCredentialReleasesPending(count int)
 }
 
 type apiClient struct {

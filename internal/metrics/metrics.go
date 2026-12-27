@@ -69,7 +69,7 @@ func New(reg prometheus.Registerer) *Metrics {
 		CredentialReleaseFailures:          prometheus.NewCounter(counter("credential_release_failures_total", "Failed attempts to clean up credentials of completed runs.")),
 		CredentialReleasesPending:          prometheus.NewGauge(gauge("credential_releases_pending", "Completed runs awaiting credential cleanup retry in the leader's last queue snapshot; zero on followers.")),
 		TransientCredentialReleaseFailures: prometheus.NewCounter(counter("transient_credential_release_failures_total", "Failed attempts to release credentials not retained in durable run state.")),
-		TransientCredentialReleasesPending: prometheus.NewGauge(gauge("transient_credential_releases_pending", "Transient credential releases awaiting retry on this replica; may be nonzero on followers.")),
+		TransientCredentialReleasesPending: prometheus.NewGauge(gauge("transient_credential_releases_pending", "Distinct transient credentials awaiting release in the leader's shared retry snapshot or unsaved locally; zero on followers.")),
 		VCSAPIRequests:                     prometheus.NewCounterVec(counter("vcs_api_requests_total", "Version control API HTTP attempts by provider and outcome."), []string{"provider", outcomeLabel}),
 		GitHubRateLimitRemaining:           prometheus.NewGaugeVec(gauge("github_rate_limit_remaining", "Requests remaining in the server GitHub App quota last reported by GitHub."), []string{"scope"}),
 		KubernetesAPIRequests:              prometheus.NewCounterVec(counter("kubernetes_api_requests_total", "Kubernetes API HTTP attempts by resource, verb and outcome."), []string{"resource", "verb", outcomeLabel}),
@@ -101,7 +101,7 @@ func (m *Metrics) RecordTransientCredentialReleaseFailure() {
 	m.TransientCredentialReleaseFailures.Inc()
 }
 
-// AddTransientCredentialReleasesPending records additions and removals from local retry queues.
-func (m *Metrics) AddTransientCredentialReleasesPending(delta int) {
-	m.TransientCredentialReleasesPending.Add(float64(delta))
+// SetTransientCredentialReleasesPending records the leader's deduplicated retry backlog.
+func (m *Metrics) SetTransientCredentialReleasesPending(count int) {
+	m.TransientCredentialReleasesPending.Set(float64(count))
 }

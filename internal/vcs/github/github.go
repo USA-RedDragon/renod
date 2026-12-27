@@ -105,9 +105,11 @@ type Client struct {
 	blocked        bool
 	sharedCooldown revocationCooldown
 
-	credentialCooldowns map[string]revocationCooldown
-	cooldownSweepAt     time.Time
-	metrics             Observer
+	credentialCooldowns   map[string]revocationCooldown
+	cooldownSweepAt       time.Time
+	metrics               Observer
+	revocationMetricsDone <-chan struct{}
+	sharedPendingMetrics  map[vcs.Credential]struct{}
 }
 
 // New returns a client for the App with the given ID and PEM private key.
