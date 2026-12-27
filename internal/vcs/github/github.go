@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 )
 
@@ -85,8 +86,8 @@ type Client struct {
 	endpoint         string
 	appID            int64
 	key              *rsa.PrivateKey
-	http             *http.Client
-	installationHTTP *http.Client
+	http             apiClient
+	installationHTTP apiClient
 	botID            atomic.Int64
 	botLookup        chan struct{}
 
@@ -107,10 +108,16 @@ type Client struct {
 
 	credentialCooldowns map[string]revocationCooldown
 	cooldownSweepAt     time.Time
+	metrics             *metrics.Metrics
 }
 
 // New returns a client for the App with the given ID and PEM private key.
 func New(endpoint string, appID int64, privateKey string, client *http.Client) (*Client, error) {
+	return NewWithMetrics(endpoint, appID, privateKey, client, nil)
+}
+
+// NewWithMetrics returns a client that records GitHub API and revocation metrics.
+func NewWithMetrics(endpoint string, appID int64, privateKey string, client *http.Client, m *metrics.Metrics) (*Client, error) {
 	key, err := parseKey(privateKey)
 	if err != nil {
 		return nil, err
@@ -136,13 +143,14 @@ func New(endpoint string, appID int64, privateKey string, client *http.Client) (
 		endpoint:         strings.TrimRight(endpoint, "/"),
 		appID:            appID,
 		key:              key,
-		http:             &clientCopy,
-		installationHTTP: &installationHTTP,
+		http:             apiClient{Client: &clientCopy, metrics: m, scope: "app"},
+		installationHTTP: apiClient{Client: &installationHTTP, metrics: m, scope: "installation"},
 		botLookup:        make(chan struct{}, 1),
 		mints:            make(chan struct{}, 16),
 		pending:          make(map[vcs.Credential]pendingRelease),
 		storeGate:        make(chan struct{}, 1),
 		retryGate:        make(chan struct{}, 1),
+		metrics:          m,
 	}, nil
 }
 
@@ -201,7 +209,7 @@ func newRequest(ctx context.Context, method, target, token string, body io.Reade
 	return req, nil
 }
 
-func do(ctx context.Context, client *http.Client, method, target, token string, in, out any) (*http.Response, error) {
+func do(ctx context.Context, client apiClient, method, target, token string, in, out any) (*http.Response, error) {
 	var body io.Reader
 	if in != nil {
 		data, err := json.Marshal(in)
@@ -217,16 +225,18 @@ func do(ctx context.Context, client *http.Client, method, target, token string, 
 	path := req.URL.RequestURI()
 	resp, err := client.Do(req)
 	if err != nil {
+		client.observe(nil, false)
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		text, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
 		status := &StatusError{Method: method, Path: path, Status: resp.StatusCode, Body: string(text), RetryAfter: resp.Header.Get("Retry-After")}
-		status.limited = resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden &&
-			(status.RetryAfter != "" || resp.Header.Get("X-RateLimit-Remaining") == "0" || strings.Contains(strings.ToLower(status.Body), "secondary rate limit")))
+		status.limited = responseRateLimited(resp, status.Body)
+		client.observe(resp, status.limited)
 		return nil, status
 	}
+	client.observe(resp, false)
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 		return nil, fmt.Errorf("decode %s %s: %w", method, path, err)
 	}

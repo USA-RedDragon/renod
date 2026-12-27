@@ -100,6 +100,7 @@ func (b *bodyLease) grow(ctx context.Context, w http.ResponseWriter, large bodyS
 
 func (h *Handler) readPayload(ctx context.Context, w http.ResponseWriter, r *http.Request) (vcs.Delivery, string, bool) {
 	if r.ContentLength > maxBody {
+		h.bodyTooLarge.Inc()
 		closeUnread(w, r)
 		http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
 		return nil, "", false
@@ -120,12 +121,13 @@ func (h *Handler) readPayload(ctx context.Context, w http.ResponseWriter, r *htt
 	}
 	lease := bodyLease{slots: slots, buf: slots.acquire(ctx, size+1)}
 	if lease.buf == nil {
+		h.bodyTimeout.Inc()
 		closeUnread(w, r)
 		http.Error(w, "timed out waiting for the payload", http.StatusServiceUnavailable)
 		return nil, "", false
 	}
 	defer lease.release()
-	body, ok := lease.read(ctx, w, r, h.largeBodies)
+	body, ok := h.readBody(ctx, w, r, &lease)
 	if !ok {
 		return nil, "", false
 	}
@@ -166,23 +168,27 @@ func (b *bodyLease) fill(ctx context.Context, w http.ResponseWriter, r *http.Req
 	return n, ctx.Err()
 }
 
-func (b *bodyLease) read(ctx context.Context, w http.ResponseWriter, r *http.Request, large bodySlots) ([]byte, bool) {
+func (h *Handler) readBody(ctx context.Context, w http.ResponseWriter, r *http.Request, b *bodyLease) ([]byte, bool) {
 	if !setDeadline(ctx, w, r.ContentLength > normalBody) {
+		h.bodyUnreadable.Inc()
 		closeUnread(w, r)
 		http.Error(w, "cannot set payload read deadline", http.StatusServiceUnavailable)
 		return nil, false
 	}
-	n, err := b.fill(ctx, w, r, large)
+	n, err := b.fill(ctx, w, r, h.largeBodies)
 	if ctx.Err() == nil && n <= maxBody && errors.Is(err, io.EOF) && (r.ContentLength < 0 || int64(n) == r.ContentLength) {
 		return b.buf[:n], true
 	}
 	closeUnread(w, r)
 	switch {
 	case ctx.Err() != nil || errors.Is(err, os.ErrDeadlineExceeded):
+		h.bodyTimeout.Inc()
 		http.Error(w, "timed out reading the payload", http.StatusServiceUnavailable)
 	case n > maxBody:
+		h.bodyTooLarge.Inc()
 		http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
 	default:
+		h.bodyUnreadable.Inc()
 		http.Error(w, "cannot read the payload", http.StatusBadRequest)
 	}
 	return nil, false

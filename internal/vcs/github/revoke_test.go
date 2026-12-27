@@ -12,7 +12,9 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs/github"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 const (
@@ -195,6 +197,57 @@ func TestRevocationBudget(t *testing.T) {
 		c.RetryRevocations(t.Context())
 		if calls != 3 {
 			t.Error("retried expired tokens")
+		}
+	})
+}
+
+func TestTransientRevocationMetrics(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const failuresMetric = "renovate_server_transient_credential_release_failures_total"
+		const pendingMetric = "renovate_server_transient_credential_releases_pending"
+		reg := prometheus.NewRegistry()
+		check := func(pending, failures float64) {
+			t.Helper()
+			if got := metricSample(t, reg, pendingMetric, nil).GetGauge().GetValue(); got != pending {
+				t.Errorf("pending transient token releases = %v, want %v", got, pending)
+			}
+			requireCounter(t, reg, failuresMetric, nil, failures)
+		}
+		status, requests := http.StatusBadGateway, 0
+		client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+			requests++
+			w := httptest.NewRecorder()
+			w.WriteHeader(status)
+			return w.Result(), nil
+		})}
+		_, key := newKey(t)
+		c, err := github.NewWithMetrics("https://api.example.com", 42, key, client, metrics.New(reg))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := t.Context()
+		checkSafeStatus(t, c.RevokeToken(ctx, sampleToken), status)
+		check(0, 0)
+		c.DiscardToken(ctx, sampleToken)
+		check(1, 1)
+		c.RetryRevocations(ctx)
+		check(1, 2)
+
+		status = http.StatusUnauthorized
+		c.RetryRevocations(ctx)
+		check(0, 2)
+
+		cancelCtx, cancel := context.WithCancel(ctx)
+		cancel()
+		c.DiscardToken(cancelCtx, sampleToken)
+		c.RetryRevocations(cancelCtx)
+		check(1, 2)
+		time.Sleep(2 * time.Hour)
+		c.RetryRevocations(ctx)
+		check(0, 2)
+		if requests != 4 {
+			t.Errorf("transient and external revocations dispatched %d requests, want 4", requests)
 		}
 	})
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 const (
@@ -30,14 +31,28 @@ type Handler struct {
 	decoder                   vcs.Decoder
 	enqueue                   EnqueueFunc
 	metrics                   *metrics.Metrics
+	bodyTooLarge              prometheus.Counter
+	bodyTimeout               prometheus.Counter
+	bodyUnreadable            prometheus.Counter
 }
 
 // New returns a handler for the given delivery format.
 func New(decoder vcs.Decoder, enqueue EnqueueFunc, m *metrics.Metrics) *Handler {
-	return &Handler{normalBodies: newBodySlots(8), largeBodies: newBodySlots(1), decoder: decoder, enqueue: enqueue, metrics: m}
+	return &Handler{
+		normalBodies:   newBodySlots(8),
+		largeBodies:    newBodySlots(1),
+		decoder:        decoder,
+		enqueue:        enqueue,
+		metrics:        m,
+		bodyTooLarge:   m.WebhookRejections.WithLabelValues("too_large"),
+		bodyTimeout:    m.WebhookRejections.WithLabelValues("timeout"),
+		bodyUnreadable: m.WebhookRejections.WithLabelValues("unreadable_body"),
+	}
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	defer func() { h.metrics.WebhookDuration.Observe(time.Since(start).Seconds()) }()
 	ctx, cancel := context.WithTimeout(r.Context(), deliveryTimeout)
 	defer cancel()
 	delivery, event, ok := h.readPayload(ctx, w, r)

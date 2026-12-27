@@ -51,7 +51,8 @@ func TestRejectBeforeRead(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			m := metrics.New(prometheus.NewRegistry())
+			reg := prometheus.NewRegistry()
+			m := metrics.New(reg)
 			r := signedRequest(t.Context(), push, bodyPush)
 			r.Header.Del(signatureHeader)
 			for _, v := range tc.sig {
@@ -70,6 +71,11 @@ func TestRejectBeforeRead(t *testing.T) {
 			if got := testutil.ToFloat64(m.SignatureFailures); (got == 1) != (tc.want == http.StatusUnauthorized) || testutil.CollectAndCount(m.Deliveries) != 0 {
 				t.Errorf("signature failures %v or unexpected delivery", got)
 			}
+			var tooLarge float64
+			if tc.want == http.StatusRequestEntityTooLarge {
+				tooLarge = 1
+			}
+			requireRejections(t, reg, tooLarge, 0, 0)
 		})
 	}
 }
@@ -77,7 +83,8 @@ func TestRejectBeforeRead(t *testing.T) {
 func TestBodyBudget(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h := bodyHandler(metrics.New(prometheus.NewRegistry()))
+		reg := prometheus.NewRegistry()
+		h := bodyHandler(metrics.New(reg))
 		release := make(chan struct{})
 		var reads atomic.Int32
 		hold := func(ctx context.Context, size int64) *httptest.ResponseRecorder {
@@ -127,6 +134,7 @@ func TestBodyBudget(t *testing.T) {
 		if third.Code != http.StatusServiceUnavailable {
 			t.Errorf("expired waiter: status %d", third.Code)
 		}
+		requireRejections(t, reg, 0, 3, 0)
 		close(release)
 		synctest.Wait()
 		if first.Code != http.StatusServiceUnavailable || reads.Load() != 9 {
@@ -170,7 +178,8 @@ func TestLargeSlotFreeDuringLookup(t *testing.T) {
 
 func TestTruncatedChunkedBody(t *testing.T) {
 	t.Parallel()
-	h := bodyHandler(metrics.New(prometheus.NewRegistry()))
+	reg := prometheus.NewRegistry()
+	h := bodyHandler(metrics.New(reg))
 	r := signedRequest(t.Context(), push, bodyPush)
 	r.ContentLength = -1
 	r.Body = io.NopCloser(readFunc(func(p []byte) (int, error) { return copy(p, bodyPush), io.ErrUnexpectedEOF }))
@@ -179,6 +188,7 @@ func TestTruncatedChunkedBody(t *testing.T) {
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("truncated chunked upload: status %d", w.Code)
 	}
+	requireRejections(t, reg, 0, 0, 1)
 }
 
 func TestBodyLengths(t *testing.T) {
@@ -205,7 +215,8 @@ func TestBodyLengths(t *testing.T) {
 
 func TestMaxBody(t *testing.T) {
 	t.Parallel()
-	h := bodyHandler(metrics.New(prometheus.NewRegistry()))
+	reg := prometheus.NewRegistry()
+	h := bodyHandler(metrics.New(reg))
 	const lead = `{"commits":[{"message":"`
 	const end = `"}],` + repo + `,"ref":"refs/heads/main"}`
 	chunk := strings.Repeat("a", 32<<10)
@@ -235,6 +246,7 @@ func TestMaxBody(t *testing.T) {
 			t.Errorf("size %d, length %d: status %d, want %d", tc.size, tc.length, w.Code, tc.want)
 		}
 	}
+	requireRejections(t, reg, 1, 0, 0)
 }
 func TestSlowLargeDelivery(t *testing.T) {
 	t.Parallel()

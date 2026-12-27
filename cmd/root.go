@@ -139,8 +139,8 @@ func newQueue(cfg *config.Config, tokens *github.Client, m *metrics.Metrics) (*j
 	}, nil
 }
 
-func newGitHub(cfg *config.Config) (*github.Client, error) {
-	return github.New(cfg.GitHub.Endpoint, cfg.GitHub.AppID, cfg.GitHub.PrivateKey, &http.Client{Timeout: apiTimeout})
+func newGitHub(cfg *config.Config, m *metrics.Metrics) (*github.Client, error) {
+	return github.NewWithMetrics(cfg.GitHub.Endpoint, cfg.GitHub.AppID, cfg.GitHub.PrivateKey, &http.Client{Timeout: apiTimeout}, m)
 }
 
 func enqueueFor(q *jobQueue, trigger queue.Trigger) func(context.Context, string) error {
@@ -160,7 +160,7 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	m := metrics.New(registry)
-	gh, err := newGitHub(cfg)
+	gh, err := newGitHub(cfg, m)
 	if err != nil {
 		return err
 	}

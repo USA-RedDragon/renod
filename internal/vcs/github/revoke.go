@@ -33,16 +33,19 @@ func (c *Client) revoke(ctx context.Context, token string) error {
 	}
 	resp, err := c.installationHTTP.Do(req)
 	if err != nil {
+		c.installationHTTP.observe(nil, false)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		return errors.New("GitHub revocation request failed")
 	}
 	defer func() { _ = resp.Body.Close() }()
+	limited := c.pauseRevocation(token, resp)
+	c.installationHTTP.observe(resp, limited)
 	if resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusUnauthorized {
 		return nil
 	}
-	return &StatusError{Method: http.MethodDelete, Path: revocationPath, Status: resp.StatusCode, limited: c.pauseRevocation(token, resp)}
+	return &StatusError{Method: http.MethodDelete, Path: revocationPath, Status: resp.StatusCode, limited: limited}
 }
 
 func (c *Client) pauseRevocation(token string, resp *http.Response) bool {
