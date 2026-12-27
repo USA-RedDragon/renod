@@ -1,4 +1,4 @@
-package runner_test
+package kubernetes_test
 
 import (
 	"errors"
@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/job"
-	"github.com/USA-RedDragon/renovate-server/internal/kubernetes/runner"
+	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -17,7 +17,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/kubernetes"
+	clientgo "k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	clienttesting "k8s.io/client-go/testing"
 )
@@ -32,7 +32,7 @@ func TestStartPatchDeadline(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 1)
 	patched := false
-	client, err := kubernetes.NewForConfig(&rest.Config{Host: "https://example.org", Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	client, err := clientgo.NewForConfig(&rest.Config{Host: "https://example.org", Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		body := `{}`
 		switch req.Method {
 		case http.MethodGet:
@@ -49,7 +49,7 @@ func TestStartPatchDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	q := job.New(runner.New(client, namespace, e.client.BatchV1().Jobs(namespace), nil, e.tokens), e.tokens, 1, e.metrics)
+	q := job.New(kubernetes.New(client, namespace, e.client.BatchV1().Jobs(namespace), nil, e.tokens), e.tokens, 1, e.metrics)
 	if err := q.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}

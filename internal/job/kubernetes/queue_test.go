@@ -1,4 +1,4 @@
-package runner_test
+package kubernetes_test
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/job"
-	"github.com/USA-RedDragon/renovate-server/internal/kubernetes/runner"
+	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
@@ -62,7 +62,7 @@ func (s *tokens) Discard(ctx context.Context, token vcs.Credential) {
 type env struct {
 	t       *testing.T
 	client  *fake.Clientset
-	runner  *runner.Runner
+	runner  *kubernetes.Runner
 	queue   *job.Controller
 	tokens  *tokens
 	metrics *metrics.Metrics
@@ -70,7 +70,7 @@ type env struct {
 
 func newEnv(t *testing.T, concurrency int) *env {
 	t.Helper()
-	tmpl, err := runner.ParseTemplate([]byte(manifest), testPlatform())
+	tmpl, err := kubernetes.ParseTemplate([]byte(manifest), testPlatform())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func newEnv(t *testing.T, concurrency int) *env {
 		return false, nil, nil
 	})
 	e := &env{t: t, client: client, tokens: &tokens{errs: map[string]error{}}, metrics: metrics.New(prometheus.NewRegistry())}
-	e.runner = runner.New(client, namespace, client.BatchV1().Jobs(namespace), tmpl, e.tokens)
+	e.runner = kubernetes.New(client, namespace, client.BatchV1().Jobs(namespace), tmpl, e.tokens)
 	e.queue = job.New(e.runner, e.tokens, concurrency, e.metrics)
 	return e
 }

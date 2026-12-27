@@ -1,5 +1,5 @@
-// Package runner persists Renovate runs as Kubernetes Jobs and their credentials as Secrets.
-package runner
+// Package kubernetes persists Renovate runs as Kubernetes Jobs and their credentials as Secrets.
+package kubernetes
 
 import (
 	"context"
@@ -18,6 +18,8 @@ import (
 	batchclient "k8s.io/client-go/kubernetes/typed/batch/v1"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 )
+
+var _ job.Runner = (*Runner)(nil)
 
 // Runner stores waiting runs as suspended Jobs and starts them in place.
 type Runner struct {

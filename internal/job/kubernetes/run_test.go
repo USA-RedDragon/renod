@@ -1,4 +1,4 @@
-package runner_test
+package kubernetes_test
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/job"
-	"github.com/USA-RedDragon/renovate-server/internal/kubernetes/runner"
+	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
 	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
@@ -188,7 +188,7 @@ func TestSlowInitialList(t *testing.T) {
 		const first, second = "example-org/initial", "example-org/later"
 		e.manual(first, nil)
 		client := &slowListClient{&interleavingClient{Interface: e.client, JobInterface: e.client.BatchV1().Jobs(namespace)}, make(chan struct{})}
-		q := job.New(runner.New(client, namespace, e.client.BatchV1().Jobs(namespace), nil, e.tokens), e.tokens, 1, e.metrics)
+		q := job.New(kubernetes.New(client, namespace, e.client.BatchV1().Jobs(namespace), nil, e.tokens), e.tokens, 1, e.metrics)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		defer close(client.release)

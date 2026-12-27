@@ -1,4 +1,4 @@
-package runner_test
+package kubernetes_test
 
 import (
 	"errors"
@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/kubernetes/runner"
+	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 )
 
@@ -41,7 +41,7 @@ func TestParseTemplateErrors(t *testing.T) {
 	for name, text := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := runner.ParseTemplate([]byte(text), testPlatform()); !errors.Is(err, runner.ErrInvalidTemplate) {
+			if _, err := kubernetes.ParseTemplate([]byte(text), testPlatform()); !errors.Is(err, kubernetes.ErrInvalidTemplate) {
 				t.Errorf("got %v, want ErrInvalidTemplate", err)
 			}
 		})
@@ -50,7 +50,7 @@ func TestParseTemplateErrors(t *testing.T) {
 
 func TestExampleTemplate(t *testing.T) {
 	t.Parallel()
-	if _, err := runner.LoadTemplate("../../../job.example.yaml", testPlatform()); err != nil {
+	if _, err := kubernetes.LoadTemplate("../../../job.example.yaml", testPlatform()); err != nil {
 		t.Error(err)
 	}
 }

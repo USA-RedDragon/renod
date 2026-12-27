@@ -18,8 +18,8 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/config"
 	"github.com/USA-RedDragon/renovate-server/internal/filter"
 	"github.com/USA-RedDragon/renovate-server/internal/job"
+	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
 	"github.com/USA-RedDragon/renovate-server/internal/kubernetes/leader"
-	"github.com/USA-RedDragon/renovate-server/internal/kubernetes/runner"
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	"github.com/USA-RedDragon/renovate-server/internal/server"
@@ -30,7 +30,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/spf13/cobra"
-	"k8s.io/client-go/kubernetes"
+	clientgo "k8s.io/client-go/kubernetes"
 	batchclient "k8s.io/client-go/kubernetes/typed/batch/v1"
 	"k8s.io/client-go/tools/clientcmd"
 )
@@ -108,7 +108,7 @@ type jobQueue struct {
 }
 
 func newQueue(cfg *config.Config, tokens *github.Client, m *metrics.Metrics) (*jobQueue, error) {
-	template, err := runner.LoadTemplate(cfg.Jobs.Template, github.Platform(cfg.GitHub.Endpoint))
+	template, err := kubernetes.LoadTemplate(cfg.Jobs.Template, github.Platform(cfg.GitHub.Endpoint))
 	if err != nil {
 		return nil, err
 	}
@@ -127,11 +127,11 @@ func newQueue(cfg *config.Config, tokens *github.Client, m *metrics.Metrics) (*j
 		return nil, fmt.Errorf("failed to create the Job watch client: %w", err)
 	}
 	restConfig.Timeout = apiTimeout
-	client, err := kubernetes.NewForConfig(restConfig)
+	client, err := clientgo.NewForConfig(restConfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create the Kubernetes client: %w", err)
 	}
-	backend := runner.New(client, ns, watchClient.Jobs(ns), template, tokens)
+	backend := kubernetes.New(client, ns, watchClient.Jobs(ns), template, tokens)
 	return &jobQueue{
 		Controller: job.New(backend, tokens, cfg.Jobs.Concurrency, m),
 		lead: func(ctx context.Context, work func(context.Context)) {

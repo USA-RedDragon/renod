@@ -1,4 +1,4 @@
-package runner_test
+package kubernetes_test
 
 import (
 	"testing"

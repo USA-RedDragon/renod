@@ -1,4 +1,4 @@
-package runner
+package kubernetes
 
 import (
 	"crypto/sha256"
