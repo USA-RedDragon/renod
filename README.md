@@ -59,6 +59,8 @@ If the manifest leaves them out, `backoffLimit` is 0, `activeDeadlineSeconds` is
 
 If GitHub is unavailable, the server keeps the Secret and retries revocation once a minute until the token expires. A requested rerun can start in the meantime. The server enables `ttlSecondsAfterFinished` only after deleting the Secret and queueing any requested rerun. Kubernetes measures the TTL from the time the Job finished. The default of 0 keeps no finished Jobs, so collect the pod logs elsewhere, or set a number of seconds in the manifest to keep them longer.
 
+The `renovate-server-revocations` Secret holds unused tokens that the server could not revoke. The leader checks it on election and every 15 seconds. If a replica cannot record a failed revocation because the Secret is damaged or full, it pauses new runs until it can save or revoke the token. Repair a damaged Secret without discarding live entries. Delete it only while the server is stopped and the record is empty or **every entry** is over an hour old. The age of the Secret itself does not tell you when a token was added.
+
 ## Permissions
 
 The server reads token Secrets by name to revoke tokens even after a restart. This Role lets it read any Secret by name in its namespace, so use a dedicated namespace:
