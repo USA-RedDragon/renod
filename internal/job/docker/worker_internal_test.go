@@ -193,3 +193,15 @@ func TestWorkerAwaitsPublication(t *testing.T) {
 		}
 	})
 }
+func TestRuntimeGuards(t *testing.T) {
+	t.Parallel()
+	const safe = "CapEff:\t0000000000000000\nCapBnd:\t0000000000000000\nNoNewPrivs:\t1\nSeccomp:\t2\n"
+	if !isolated(safe) {
+		t.Fatal("rejected hardened process")
+	}
+	for _, line := range strings.FieldsFunc(safe, func(r rune) bool { return r == '\n' }) {
+		if isolated(strings.ReplaceAll(safe, line, "")) {
+			t.Fatalf("accepted missing runtime policy: %s", line)
+		}
+	}
+}

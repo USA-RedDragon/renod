@@ -21,7 +21,20 @@ func Worker() error {
 	if os.Getpid() != 1 {
 		return errors.New("container worker must run as PID 1")
 	}
-	return runWorker("/run/renovate-job/grant", "/tmp", 10*time.Second)
+	status, err := os.ReadFile("/proc/self/status")
+	if err != nil || os.Geteuid() != 12021 || os.Getegid() != 0 || !isolated(string(status)) {
+		return errors.New("container process isolation requirements not met")
+	}
+	return runWorker(mountPath+"/grant", tempPath, 10*time.Second)
+}
+
+func isolated(status string) bool {
+	for _, required := range []string{"CapEff:\t0000000000000000", "CapBnd:\t0000000000000000", "NoNewPrivs:\t1", "Seccomp:\t2"} {
+		if !strings.Contains("\n"+status, "\n"+required+"\n") {
+			return false
+		}
+	}
+	return true
 }
 
 func runWorker(path, scratch string, grace time.Duration) error {
