@@ -7,3 +7,37 @@ http:
   bind: "[::]"
   # Port to listen on
   port: 8080
+# GitHub App configuration
+github:
+  # GitHub REST API URL
+  endpoint: "https://api.github.com"
+  # GitHub App ID
+  # app-id: 0
+  # GitHub App private key in PEM form
+  # private-key: "(secret)"
+  # Secret that GitHub signs webhook deliveries with
+  # webhook-secret: "(secret)"
+# Globs of the repositories to run on, such as example-org/*. Matching ignores case
+# repositories: []
+# Run on repositories that are forks
+forks: true
+# Periodic runs of every repository
+schedule:
+  # Queue every repository at startup and then once per interval
+  enabled: true
+  # Time between sweeps
+  interval: "15m"
+# Renovate Jobs
+jobs:
+  # Path of the Kubernetes Job manifest that each run is made from
+  template: "job.yaml"
+  # Number of Renovate Jobs that run at the same time
+  concurrency: 2
+  # Time between checks for finished Jobs
+  poll-interval: "10s"
+# Kubernetes API access
+kubernetes:
+  # Namespace of the Jobs. Defaults to the namespace of the pod
+  # namespace: ""
+  # Path of a kubeconfig file. Defaults to the service account of the pod
+  # kubeconfig: ""

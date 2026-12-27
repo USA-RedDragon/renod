@@ -7,11 +7,13 @@ package config
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/USA-RedDragon/configulator/v2"
 	cpflag "github.com/USA-RedDragon/configulator/v2/flags/pflag"
@@ -24,9 +26,38 @@ type hTTPShadow struct {
 	Port *uint16 `json:"port" toml:"port" yaml:"port"`
 }
 
+type gitHubShadow struct {
+	Endpoint      *string `json:"endpoint"       toml:"endpoint"       yaml:"endpoint"`
+	AppID         *int64  `json:"app-id"         toml:"app-id"         yaml:"app-id"`
+	PrivateKey    *string `json:"private-key"    toml:"private-key"    yaml:"private-key"`
+	WebhookSecret *string `json:"webhook-secret" toml:"webhook-secret" yaml:"webhook-secret"`
+}
+
+type scheduleShadow struct {
+	Enabled  *bool          `json:"enabled"  toml:"enabled"  yaml:"enabled"`
+	Interval *impl.Duration `json:"interval" toml:"interval" yaml:"interval"`
+}
+
+type jobsShadow struct {
+	Template     *string        `json:"template"      toml:"template"      yaml:"template"`
+	Concurrency  *int           `json:"concurrency"   toml:"concurrency"   yaml:"concurrency"`
+	PollInterval *impl.Duration `json:"poll-interval" toml:"poll-interval" yaml:"poll-interval"`
+}
+
+type kubernetesShadow struct {
+	Namespace  *string `json:"namespace"  toml:"namespace"  yaml:"namespace"`
+	Kubeconfig *string `json:"kubeconfig" toml:"kubeconfig" yaml:"kubeconfig"`
+}
+
 type configShadow struct {
-	LogLevel *string     `json:"log-level" toml:"log-level" yaml:"log-level"`
-	HTTP     *hTTPShadow `json:"http"      toml:"http"      yaml:"http"`
+	LogLevel     *string           `json:"log-level"    toml:"log-level"    yaml:"log-level"`
+	HTTP         *hTTPShadow       `json:"http"         toml:"http"         yaml:"http"`
+	GitHub       *gitHubShadow     `json:"github"       toml:"github"       yaml:"github"`
+	Repositories *[]string         `json:"repositories" toml:"repositories" yaml:"repositories"`
+	Forks        *bool             `json:"forks"        toml:"forks"        yaml:"forks"`
+	Schedule     *scheduleShadow   `json:"schedule"     toml:"schedule"     yaml:"schedule"`
+	Jobs         *jobsShadow       `json:"jobs"         toml:"jobs"         yaml:"jobs"`
+	Kubernetes   *kubernetesShadow `json:"kubernetes"   toml:"kubernetes"   yaml:"kubernetes"`
 }
 
 // ConfigSchema returns the generated schema for Config.
@@ -35,6 +66,7 @@ func ConfigSchema() *configulator.Schema[Config] {
 		ApplyDefaults: configApplyDefaults,
 		ApplyEnv:      configApplyEnv,
 		DecodeFile:    configDecodeFile,
+		Required:      []string{"github.app-id", "github.private-key", "github.webhook-secret", "repositories"},
 	}
 }
 
@@ -45,6 +77,20 @@ func configApplyDefaults(cfg *Config, _ string, set configulator.SetOrigin) erro
 	set("http.bind", configulator.LayerDefault, "default tag")
 	cfg.HTTP.Port = uint16(8080)
 	set("http.port", configulator.LayerDefault, "default tag")
+	cfg.GitHub.Endpoint = "https://api.github.com"
+	set("github.endpoint", configulator.LayerDefault, "default tag")
+	cfg.Forks = true
+	set("forks", configulator.LayerDefault, "default tag")
+	cfg.Schedule.Enabled = true
+	set("schedule.enabled", configulator.LayerDefault, "default tag")
+	cfg.Schedule.Interval = time.Duration(int64(900000000000))
+	set("schedule.interval", configulator.LayerDefault, "default tag")
+	cfg.Jobs.Template = "job.yaml"
+	set("jobs.template", configulator.LayerDefault, "default tag")
+	cfg.Jobs.Concurrency = 2
+	set("jobs.concurrency", configulator.LayerDefault, "default tag")
+	cfg.Jobs.PollInterval = time.Duration(int64(10000000000))
+	set("jobs.poll-interval", configulator.LayerDefault, "default tag")
 	return nil
 }
 
@@ -74,6 +120,80 @@ func (s *configShadow) applyTo(cfg *Config, _ string, set configulator.SetOrigin
 			set("http.port", configulator.LayerFile, file)
 		}
 	}
+	if s.GitHub != nil {
+		if s.GitHub.Endpoint != nil {
+			cfg.GitHub.Endpoint = *s.GitHub.Endpoint
+			set("github.endpoint", configulator.LayerFile, file)
+		}
+		if s.GitHub.AppID != nil {
+			cfg.GitHub.AppID = *s.GitHub.AppID
+			set("github.app-id", configulator.LayerFile, file)
+		}
+		if s.GitHub.PrivateKey != nil {
+			cfg.GitHub.PrivateKey = *s.GitHub.PrivateKey
+			set("github.private-key", configulator.LayerFile, file)
+		}
+		if s.GitHub.WebhookSecret != nil {
+			cfg.GitHub.WebhookSecret = *s.GitHub.WebhookSecret
+			set("github.webhook-secret", configulator.LayerFile, file)
+		}
+	}
+	if s.Repositories != nil {
+		cfg.Repositories = *s.Repositories
+		set("repositories", configulator.LayerFile, file)
+	}
+	if s.Forks != nil {
+		cfg.Forks = *s.Forks
+		set("forks", configulator.LayerFile, file)
+	}
+	if s.Schedule != nil {
+		if s.Schedule.Enabled != nil {
+			cfg.Schedule.Enabled = *s.Schedule.Enabled
+			set("schedule.enabled", configulator.LayerFile, file)
+		}
+		if s.Schedule.Interval != nil {
+			v, ok := s.Schedule.Interval.Value()
+			if !ok {
+				return &configulator.OpaqueSpellingError{
+					Hint: "\"30s\"",
+					Path: "schedule.interval",
+				}
+			}
+			cfg.Schedule.Interval = v
+			set("schedule.interval", configulator.LayerFile, file)
+		}
+	}
+	if s.Jobs != nil {
+		if s.Jobs.Template != nil {
+			cfg.Jobs.Template = *s.Jobs.Template
+			set("jobs.template", configulator.LayerFile, file)
+		}
+		if s.Jobs.Concurrency != nil {
+			cfg.Jobs.Concurrency = *s.Jobs.Concurrency
+			set("jobs.concurrency", configulator.LayerFile, file)
+		}
+		if s.Jobs.PollInterval != nil {
+			v, ok := s.Jobs.PollInterval.Value()
+			if !ok {
+				return &configulator.OpaqueSpellingError{
+					Hint: "\"30s\"",
+					Path: "jobs.poll-interval",
+				}
+			}
+			cfg.Jobs.PollInterval = v
+			set("jobs.poll-interval", configulator.LayerFile, file)
+		}
+	}
+	if s.Kubernetes != nil {
+		if s.Kubernetes.Namespace != nil {
+			cfg.Kubernetes.Namespace = *s.Kubernetes.Namespace
+			set("kubernetes.namespace", configulator.LayerFile, file)
+		}
+		if s.Kubernetes.Kubeconfig != nil {
+			cfg.Kubernetes.Kubeconfig = *s.Kubernetes.Kubeconfig
+			set("kubernetes.kubeconfig", configulator.LayerFile, file)
+		}
+	}
 	return nil
 }
 
@@ -99,6 +219,113 @@ func configApplyEnv(cfg *Config, ec configulator.EnvContext, set configulator.Se
 		cfg.HTTP.Port = uint16(p)
 		set("http.port", configulator.LayerEnv, n)
 	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "github", "endpoint"); ok {
+		cfg.GitHub.Endpoint = v
+		set("github.endpoint", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "github", "app-id"); ok {
+		p, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "github.app-id",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.GitHub.AppID = p
+		set("github.app-id", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "github", "private-key"); ok {
+		cfg.GitHub.PrivateKey = v
+		set("github.private-key", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "github", "webhook-secret"); ok {
+		cfg.GitHub.WebhookSecret = v
+		set("github.webhook-secret", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "repositories"); ok {
+		lst := impl.SplitList(v, ec.ArraySeparator)
+		cfg.Repositories = lst
+		set("repositories", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "forks"); ok {
+		p, err := strconv.ParseBool(v)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "forks",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.Forks = p
+		set("forks", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "schedule", "enabled"); ok {
+		p, err := strconv.ParseBool(v)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "schedule.enabled",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.Schedule.Enabled = p
+		set("schedule.enabled", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "schedule", "interval"); ok {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "schedule.interval",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.Schedule.Interval = d
+		set("schedule.interval", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "jobs", "template"); ok {
+		cfg.Jobs.Template = v
+		set("jobs.template", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "jobs", "concurrency"); ok {
+		p, err := strconv.ParseInt(v, 10, strconv.IntSize)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.concurrency",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.Jobs.Concurrency = int(p)
+		set("jobs.concurrency", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "jobs", "poll-interval"); ok {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.poll-interval",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.Jobs.PollInterval = d
+		set("jobs.poll-interval", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "kubernetes", "namespace"); ok {
+		cfg.Kubernetes.Namespace = v
+		set("kubernetes.namespace", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "kubernetes", "kubeconfig"); ok {
+		cfg.Kubernetes.Kubeconfig = v
+		set("kubernetes.kubeconfig", configulator.LayerEnv, n)
+	}
 	return nil
 }
 
@@ -115,6 +342,19 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 		"log-level",
 		"http" + o.Separator + "bind",
 		"http" + o.Separator + "port",
+		"github" + o.Separator + "endpoint",
+		"github" + o.Separator + "app-id",
+		"github" + o.Separator + "private-key",
+		"github" + o.Separator + "webhook-secret",
+		"repositories",
+		"forks",
+		"schedule" + o.Separator + "enabled",
+		"schedule" + o.Separator + "interval",
+		"jobs" + o.Separator + "template",
+		"jobs" + o.Separator + "concurrency",
+		"jobs" + o.Separator + "poll-interval",
+		"kubernetes" + o.Separator + "namespace",
+		"kubernetes" + o.Separator + "kubeconfig",
 	}
 	for i, name := range names {
 		if f := fs.Lookup(name); f != nil {
@@ -133,6 +373,19 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 	fs.String(names[0], "info", "Logging level for the application. One of debug, info, warn, or error")
 	fs.String(names[1], "[::]", "Address to listen on. The default, [::], listens on all interfaces")
 	fs.Uint16(names[2], 8080, "Port to listen on")
+	fs.String(names[3], "https://api.github.com", "GitHub REST API URL")
+	fs.Int64(names[4], 0, "GitHub App ID")
+	fs.String(names[5], "", "GitHub App private key in PEM form")
+	fs.String(names[6], "", "Secret that GitHub signs webhook deliveries with")
+	fs.StringSlice(names[7], nil, "Globs of the repositories to run on, such as example-org/*. Matching ignores case")
+	fs.Bool(names[8], true, "Run on repositories that are forks")
+	fs.Bool(names[9], true, "Queue every repository at startup and then once per interval")
+	fs.Duration(names[10], time.Duration(int64(900000000000)), "Time between sweeps")
+	fs.String(names[11], "job.yaml", "Path of the Kubernetes Job manifest that each run is made from")
+	fs.Var(impl.NewInt(2), names[12], "Number of Renovate Jobs that run at the same time")
+	fs.Duration(names[13], time.Duration(int64(10000000000)), "Time between checks for finished Jobs")
+	fs.String(names[14], "", "Namespace of the Jobs. Defaults to the namespace of the pod")
+	fs.String(names[15], "", "Path of a kubeconfig file. Defaults to the service account of the pod")
 	return nil
 }
 
@@ -172,6 +425,162 @@ func configApplyPFlags(cfg *Config, fs *pflag.FlagSet, o *cpflag.Options, _ stri
 		}
 		cfg.HTTP.Port = v
 		set("http.port", configulator.LayerCLI, "--"+n)
+	}
+	if n := "github" + o.Separator + "endpoint"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "github.endpoint",
+				Source: "--" + n,
+			}
+		}
+		cfg.GitHub.Endpoint = v
+		set("github.endpoint", configulator.LayerCLI, "--"+n)
+	}
+	if n := "github" + o.Separator + "app-id"; fs.Changed(n) {
+		v, err := fs.GetInt64(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "github.app-id",
+				Source: "--" + n,
+			}
+		}
+		cfg.GitHub.AppID = v
+		set("github.app-id", configulator.LayerCLI, "--"+n)
+	}
+	if n := "github" + o.Separator + "private-key"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "github.private-key",
+				Source: "--" + n,
+			}
+		}
+		cfg.GitHub.PrivateKey = v
+		set("github.private-key", configulator.LayerCLI, "--"+n)
+	}
+	if n := "github" + o.Separator + "webhook-secret"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "github.webhook-secret",
+				Source: "--" + n,
+			}
+		}
+		cfg.GitHub.WebhookSecret = v
+		set("github.webhook-secret", configulator.LayerCLI, "--"+n)
+	}
+	if n := "repositories"; fs.Changed(n) {
+		v, err := fs.GetStringSlice(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "repositories",
+				Source: "--" + n,
+			}
+		}
+		cfg.Repositories = v
+		set("repositories", configulator.LayerCLI, "--"+n)
+	}
+	if n := "forks"; fs.Changed(n) {
+		v, err := fs.GetBool(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "forks",
+				Source: "--" + n,
+			}
+		}
+		cfg.Forks = v
+		set("forks", configulator.LayerCLI, "--"+n)
+	}
+	if n := "schedule" + o.Separator + "enabled"; fs.Changed(n) {
+		v, err := fs.GetBool(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "schedule.enabled",
+				Source: "--" + n,
+			}
+		}
+		cfg.Schedule.Enabled = v
+		set("schedule.enabled", configulator.LayerCLI, "--"+n)
+	}
+	if n := "schedule" + o.Separator + "interval"; fs.Changed(n) {
+		v, err := fs.GetDuration(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "schedule.interval",
+				Source: "--" + n,
+			}
+		}
+		cfg.Schedule.Interval = v
+		set("schedule.interval", configulator.LayerCLI, "--"+n)
+	}
+	if n := "jobs" + o.Separator + "template"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.template",
+				Source: "--" + n,
+			}
+		}
+		cfg.Jobs.Template = v
+		set("jobs.template", configulator.LayerCLI, "--"+n)
+	}
+	if n := "jobs" + o.Separator + "concurrency"; fs.Changed(n) {
+		v, err := fs.GetInt(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.concurrency",
+				Source: "--" + n,
+			}
+		}
+		cfg.Jobs.Concurrency = v
+		set("jobs.concurrency", configulator.LayerCLI, "--"+n)
+	}
+	if n := "jobs" + o.Separator + "poll-interval"; fs.Changed(n) {
+		v, err := fs.GetDuration(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.poll-interval",
+				Source: "--" + n,
+			}
+		}
+		cfg.Jobs.PollInterval = v
+		set("jobs.poll-interval", configulator.LayerCLI, "--"+n)
+	}
+	if n := "kubernetes" + o.Separator + "namespace"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "kubernetes.namespace",
+				Source: "--" + n,
+			}
+		}
+		cfg.Kubernetes.Namespace = v
+		set("kubernetes.namespace", configulator.LayerCLI, "--"+n)
+	}
+	if n := "kubernetes" + o.Separator + "kubeconfig"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "kubernetes.kubeconfig",
+				Source: "--" + n,
+			}
+		}
+		cfg.Kubernetes.Kubeconfig = v
+		set("kubernetes.kubeconfig", configulator.LayerCLI, "--"+n)
 	}
 	return nil
 }
@@ -224,6 +633,125 @@ func (s *configShadow) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 					return err
 				}
 				s.HTTP = &sub
+			}
+		case "github":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginObject {
+					return configJSONError("github", open, fmt.Errorf("expected an object, got %v", open.Kind()))
+				}
+				var sub gitHubShadow
+				if err := sub.decodeJSON(dec, "github"); err != nil {
+					return err
+				}
+				s.GitHub = &sub
+			}
+		case "repositories":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginArray {
+					return configJSONError("repositories", open, fmt.Errorf("expected an array, got %v", open.Kind()))
+				}
+				out := []string{}
+				for dec.PeekKind() != jsontext.KindEndArray {
+					v, err := dec.ReadToken()
+					if err != nil {
+						return err
+					}
+					if v.Kind() != jsontext.KindString {
+						return configJSONError("repositories"+"["+strconv.Itoa(len(out))+"]", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+					}
+					el := v.String()
+					out = append(out, el)
+				}
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+				s.Repositories = &out
+			}
+		case "forks":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindTrue, jsontext.KindFalse:
+				b := v.Bool()
+				s.Forks = &b
+			default:
+				return configJSONError("forks", v, fmt.Errorf("expected a bool, got %v", v.Kind()))
+			}
+		case "schedule":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginObject {
+					return configJSONError("schedule", open, fmt.Errorf("expected an object, got %v", open.Kind()))
+				}
+				var sub scheduleShadow
+				if err := sub.decodeJSON(dec, "schedule"); err != nil {
+					return err
+				}
+				s.Schedule = &sub
+			}
+		case "jobs":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginObject {
+					return configJSONError("jobs", open, fmt.Errorf("expected an object, got %v", open.Kind()))
+				}
+				var sub jobsShadow
+				if err := sub.decodeJSON(dec, "jobs"); err != nil {
+					return err
+				}
+				s.Jobs = &sub
+			}
+		case "kubernetes":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginObject {
+					return configJSONError("kubernetes", open, fmt.Errorf("expected an object, got %v", open.Kind()))
+				}
+				var sub kubernetesShadow
+				if err := sub.decodeJSON(dec, "kubernetes"); err != nil {
+					return err
+				}
+				s.Kubernetes = &sub
 			}
 		default:
 			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
@@ -294,6 +822,275 @@ func (s *hTTPShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
 	}
 }
 
+// decodeJSON decodes the members of an object whose opening brace has
+// been read. path is the object's dotted path.
+func (s *gitHubShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if tok.Kind() == jsontext.KindEndObject {
+			return nil
+		}
+		switch key := tok.String(); key {
+		case "endpoint":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.Endpoint = &str
+			default:
+				return configJSONError(path+".endpoint", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		case "app-id":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindNumber:
+				num, err := v.Int()
+				if err != nil {
+					return configJSONError(path+".app-id", v, err)
+				}
+				s.AppID = &num
+			default:
+				return configJSONError(path+".app-id", v, fmt.Errorf("expected a number, got %v", v.Kind()))
+			}
+		case "private-key":
+			if err := func() error {
+				v, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				switch v.Kind() {
+				case jsontext.KindNull:
+				case jsontext.KindString:
+					str := v.String()
+					s.PrivateKey = &str
+				default:
+					return configJSONError(path+".private-key", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+				}
+				return nil
+			}(); err != nil {
+				return &configulator.ParseError{
+					Err:   errors.New("invalid value"),
+					Path:  path + ".private-key",
+					Value: "(redacted)",
+				}
+			}
+		case "webhook-secret":
+			if err := func() error {
+				v, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				switch v.Kind() {
+				case jsontext.KindNull:
+				case jsontext.KindString:
+					str := v.String()
+					s.WebhookSecret = &str
+				default:
+					return configJSONError(path+".webhook-secret", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+				}
+				return nil
+			}(); err != nil {
+				return &configulator.ParseError{
+					Err:   errors.New("invalid value"),
+					Path:  path + ".webhook-secret",
+					Value: "(redacted)",
+				}
+			}
+		default:
+			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
+				return &configulator.UnknownKeyError{Path: path + "." + configQuoteKey(key)}
+			}
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// decodeJSON decodes the members of an object whose opening brace has
+// been read. path is the object's dotted path.
+func (s *scheduleShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if tok.Kind() == jsontext.KindEndObject {
+			return nil
+		}
+		switch key := tok.String(); key {
+		case "enabled":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindTrue, jsontext.KindFalse:
+				b := v.Bool()
+				s.Enabled = &b
+			default:
+				return configJSONError(path+".enabled", v, fmt.Errorf("expected a bool, got %v", v.Kind()))
+			}
+		case "interval":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				var slot impl.Duration
+				if err := slot.UnmarshalText([]byte(v.String())); err != nil {
+					return configJSONError(path+".interval", v, err)
+				}
+				s.Interval = &slot
+			default:
+				return configJSONError(path+".interval", v, fmt.Errorf("expected a text scalar (e.g. \"30s\"), got %v", v.Kind()))
+			}
+		default:
+			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
+				return &configulator.UnknownKeyError{Path: path + "." + configQuoteKey(key)}
+			}
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// decodeJSON decodes the members of an object whose opening brace has
+// been read. path is the object's dotted path.
+func (s *jobsShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if tok.Kind() == jsontext.KindEndObject {
+			return nil
+		}
+		switch key := tok.String(); key {
+		case "template":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.Template = &str
+			default:
+				return configJSONError(path+".template", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		case "concurrency":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindNumber:
+				raw, err := v.Int()
+				if err != nil {
+					return configJSONError(path+".concurrency", v, err)
+				}
+				if raw < math.MinInt || raw > math.MaxInt {
+					return configJSONError(path+".concurrency", v, fmt.Errorf("%d overflows int", raw))
+				}
+				num := int(raw)
+				s.Concurrency = &num
+			default:
+				return configJSONError(path+".concurrency", v, fmt.Errorf("expected a number, got %v", v.Kind()))
+			}
+		case "poll-interval":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				var slot impl.Duration
+				if err := slot.UnmarshalText([]byte(v.String())); err != nil {
+					return configJSONError(path+".poll-interval", v, err)
+				}
+				s.PollInterval = &slot
+			default:
+				return configJSONError(path+".poll-interval", v, fmt.Errorf("expected a text scalar (e.g. \"30s\"), got %v", v.Kind()))
+			}
+		default:
+			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
+				return &configulator.UnknownKeyError{Path: path + "." + configQuoteKey(key)}
+			}
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// decodeJSON decodes the members of an object whose opening brace has
+// been read. path is the object's dotted path.
+func (s *kubernetesShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if tok.Kind() == jsontext.KindEndObject {
+			return nil
+		}
+		switch key := tok.String(); key {
+		case "namespace":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.Namespace = &str
+			default:
+				return configJSONError(path+".namespace", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		case "kubeconfig":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.Kubeconfig = &str
+			default:
+				return configJSONError(path+".kubeconfig", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		default:
+			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
+				return &configulator.UnknownKeyError{Path: path + "." + configQuoteKey(key)}
+			}
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
 // configJSONError returns a ParseError for the JSON token v at path.
 func configJSONError(path string, v jsontext.Token, err error) error {
 	return &configulator.ParseError{
@@ -311,6 +1108,19 @@ func (c Config) PrintConfig() string {
 	fmt.Fprintf(&b, "log-level = %v\n", c.LogLevel)
 	fmt.Fprintf(&b, "http.bind = %v\n", c.HTTP.Bind)
 	fmt.Fprintf(&b, "http.port = %v\n", c.HTTP.Port)
+	fmt.Fprintf(&b, "github.endpoint = %v\n", c.GitHub.Endpoint)
+	fmt.Fprintf(&b, "github.app-id = %v\n", c.GitHub.AppID)
+	b.WriteString("github.private-key = (redacted)\n")
+	b.WriteString("github.webhook-secret = (redacted)\n")
+	fmt.Fprintf(&b, "repositories = %v\n", c.Repositories)
+	fmt.Fprintf(&b, "forks = %v\n", c.Forks)
+	fmt.Fprintf(&b, "schedule.enabled = %v\n", c.Schedule.Enabled)
+	fmt.Fprintf(&b, "schedule.interval = %v\n", c.Schedule.Interval)
+	fmt.Fprintf(&b, "jobs.template = %v\n", c.Jobs.Template)
+	fmt.Fprintf(&b, "jobs.concurrency = %v\n", c.Jobs.Concurrency)
+	fmt.Fprintf(&b, "jobs.poll-interval = %v\n", c.Jobs.PollInterval)
+	fmt.Fprintf(&b, "kubernetes.namespace = %v\n", c.Kubernetes.Namespace)
+	fmt.Fprintf(&b, "kubernetes.kubeconfig = %v\n", c.Kubernetes.Kubeconfig)
 	return b.String()
 }
 
