@@ -9,7 +9,11 @@ import (
 	"testing"
 )
 
-const internal = "github.com/USA-RedDragon/renovate-server/internal/"
+const (
+	module   = "github.com/USA-RedDragon/renovate-server"
+	internal = module + "/internal/"
+	vcs      = internal + "vcs"
+)
 
 type packageInfo struct {
 	ImportPath string
@@ -22,11 +26,24 @@ func dependsOn(p packageInfo, path string) bool {
 	return slices.ContainsFunc(p.Deps, func(dep string) bool { return dep == path || strings.HasPrefix(dep, path+"/") })
 }
 
+func implementation(path, root string) bool {
+	return strings.HasPrefix(path, root+"/")
+}
+
 func checkImports(t *testing.T, p packageInfo) {
 	t.Helper()
-	const provider = internal + "github"
-	if p.ImportPath != provider && dependsOn(p, provider) {
-		t.Errorf("%s depends on %s", p.ImportPath, provider)
+	for _, dep := range p.Deps {
+		if !strings.HasPrefix(dep, module+"/") && dep != module {
+			continue
+		}
+		switch {
+		case p.ImportPath == vcs && dep != vcs:
+			t.Errorf("vcs depends on %s", dep)
+		case implementation(dep, vcs) && dep != p.ImportPath:
+			t.Errorf("%s depends on provider %s", p.ImportPath, dep)
+		case implementation(p.ImportPath, vcs) && p.ForTest == "" && dep != vcs && dep != internal+"filter":
+			t.Errorf("%s depends on %s", p.ImportPath, dep)
+		}
 	}
 	if !strings.HasPrefix(p.ImportPath, internal+"kubernetes/") && dependsOn(p, "k8s.io") {
 		t.Errorf("%s depends on Kubernetes", p.ImportPath)
@@ -55,8 +72,7 @@ func TestPackageBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	dec := json.NewDecoder(bytes.NewReader(out))
-	const provider = internal + "github"
-	const module = "github.com/USA-RedDragon/renovate-server"
+	const provider = vcs + "/github"
 	var direct, transitive bool
 	for dec.More() {
 		var p packageInfo
@@ -65,15 +81,15 @@ func TestPackageBoundaries(t *testing.T) {
 		}
 		switch {
 		case p.ForTest != "":
-			if strings.HasPrefix(p.ForTest, internal) {
+			if p.ForTest != module && p.ForTest != module+"/cmd" {
 				p.ImportPath = p.ForTest
 				checkImports(t, p)
 			}
 		case p.ImportPath == module+"/cmd":
-			direct = slices.Contains(p.Imports, provider) && dependsOn(p, provider) && dependsOn(p, "k8s.io")
+			direct = implementation(provider, vcs) && slices.Contains(p.Imports, provider) && dependsOn(p, provider) && dependsOn(p, "k8s.io")
 		case p.ImportPath == module:
 			transitive = !slices.Contains(p.Imports, provider) && dependsOn(p, provider) && dependsOn(p, "k8s.io")
-		case strings.HasPrefix(p.ImportPath, internal) && !strings.HasSuffix(p.ImportPath, ".test"):
+		case !strings.HasSuffix(p.ImportPath, ".test"):
 			checkImports(t, p)
 		}
 	}
