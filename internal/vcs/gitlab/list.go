@@ -1,0 +1,119 @@
+package gitlab
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+)
+
+const (
+	maxPages       = 1000
+	listingTimeout = 5 * time.Minute
+	badPagination  = vcs.UpstreamError("invalid GitLab project pagination")
+)
+
+// Repositories lists projects with at least Developer access, including subgroup projects.
+func (c *Client) Repositories(ctx context.Context) ([]vcs.Repository, error) {
+	ctx, cancel := context.WithTimeout(ctx, listingTimeout)
+	defer cancel()
+	query := url.Values{
+		"membership": {"true"}, "min_access_level": {strconv.Itoa(developer)},
+		"pagination": {"keyset"}, "per_page": {"100"}, "order_by": {"id"}, "sort": {"asc"},
+	}
+	seen := make(map[string]struct{})
+	var repos []vcs.Repository
+	var cursor int64
+	var resultErr error
+	for range maxPages {
+		var projects []project
+		headers, err := c.get(ctx, projectsResource+"?"+query.Encode(), &projects)
+		if err != nil {
+			return repos, errors.Join(resultErr, err)
+		}
+		for i := range projects {
+			p := &projects[i]
+			if !p.valid() {
+				resultErr = invalidResponse
+				continue
+			}
+			key := strings.ToLower(p.FullName)
+			if _, exists := seen[key]; !exists {
+				repos = append(repos, p.metadata())
+				seen[key] = struct{}{}
+			}
+		}
+		next, err := c.nextCursor(headers, query, cursor)
+		if err != nil || next == 0 {
+			return repos, errors.Join(resultErr, err)
+		}
+		cursor = next
+		query.Set("id_after", strconv.FormatInt(cursor, 10))
+	}
+	return repos, errors.Join(resultErr, vcs.UpstreamError("GitLab project page limit exceeded"))
+}
+
+func (c *Client) nextCursor(headers http.Header, query url.Values, previous int64) (int64, error) {
+	next, err := nextLink(headers.Values("Link"))
+	if err != nil {
+		return 0, err
+	}
+	if next == "" {
+		if headers.Get("X-Next-Page") != "" {
+			return 0, badPagination
+		}
+		return 0, nil
+	}
+	base, err := url.Parse(c.endpoint + projectsResource)
+	if err != nil {
+		return 0, badPagination
+	}
+	link, err := base.Parse(next)
+	if err != nil || link.Scheme != base.Scheme || !strings.EqualFold(link.Host, base.Host) || link.User != nil ||
+		link.EscapedPath() != base.EscapedPath() || strings.Contains(next, "#") {
+		return 0, badPagination
+	}
+	params, err := url.ParseQuery(link.RawQuery)
+	if err != nil {
+		return 0, badPagination
+	}
+	for key, values := range params {
+		if len(values) != 1 || (key != "id_after" && (!query.Has(key) || query.Get(key) != values[0])) {
+			return 0, badPagination
+		}
+	}
+	cursor, err := strconv.ParseInt(params.Get("id_after"), 10, 64)
+	if err != nil || cursor <= previous {
+		return 0, badPagination
+	}
+	return cursor, nil
+}
+
+func nextLink(headers []string) (string, error) {
+	var next string
+	for _, header := range headers {
+		for entry := range strings.SplitSeq(header, ",") {
+			entry = strings.TrimSpace(entry)
+			uri, params, ok := strings.Cut(entry, ">")
+			if !ok || !strings.HasPrefix(uri, "<") {
+				return "", badPagination
+			}
+			for param := range strings.SplitSeq(params, ";") {
+				key, value, _ := strings.Cut(strings.TrimSpace(param), "=")
+				if key != "rel" || strings.Trim(value, `"`) != "next" {
+					continue
+				}
+				if next != "" || len(uri) < 2 {
+					return "", badPagination
+				}
+				next = uri[1:]
+			}
+		}
+	}
+	return next, nil
+}
