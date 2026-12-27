@@ -30,6 +30,15 @@ type Credential struct {
 	Value, ExpiresBy string
 }
 
+// ReleaseStore keeps unused credentials until release succeeds or they expire.
+// Updates must atomically merge additions and exact removals across writers,
+// preserve unrelated entries, and return only after durable storage. Protect
+// the contents as secrets (for example, a private file with mode 0600).
+type ReleaseStore interface {
+	PendingReleases(ctx context.Context) ([]Credential, error)
+	UpdateReleases(ctx context.Context, add, remove []Credential) error
+}
+
 // Lister lists the repositories accessible to the provider. It may return some
 // repositories together with an error.
 type Lister interface {
