@@ -1,6 +1,8 @@
 package github_test
 
 import (
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -92,8 +94,8 @@ func TestRepositoryToken(t *testing.T) {
 	if err != nil || token != "ghs_example" {
 		t.Errorf("token %q, err %v", token, err)
 	}
-	if _, err := c.RepositoryToken(t.Context(), "example-org/gone"); !errors.Is(err, github.ErrNotInstalled) {
-		t.Errorf("got %v, want ErrNotInstalled", err)
+	if _, err := c.RepositoryToken(t.Context(), "example-org/gone"); !errors.Is(err, vcs.ErrNotAccessible) {
+		t.Errorf("got %v, want ErrNotAccessible", err)
 	}
 }
 

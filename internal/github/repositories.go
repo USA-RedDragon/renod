@@ -1,6 +1,8 @@
 package github
 
 import (
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+
 	"context"
 	"errors"
 	"fmt"
@@ -13,16 +15,18 @@ const pageSize = 100
 
 // Repositories lists the repositories of every installation that is not
 // suspended. It may return repositories from successful pages together with an error.
-func (c *Client) Repositories(ctx context.Context) ([]Repository, error) {
+func (c *Client) Repositories(ctx context.Context) ([]vcs.Repository, error) {
 	ids, listErr := c.installationIDs(ctx)
 	if isRateLimited(listErr) {
 		return nil, listErr
 	}
-	var repos []Repository
+	var repos []vcs.Repository
 	errs := []error{listErr}
 	for _, id := range ids {
 		found, err := c.InstallationRepositories(ctx, id)
-		repos = append(repos, found...)
+		for _, repo := range found {
+			repos = append(repos, repo.Metadata())
+		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("installation %d: %w", id, err))
 			if isRateLimited(err) {

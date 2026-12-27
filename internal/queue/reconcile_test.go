@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/github"
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -172,7 +172,7 @@ func TestStartFailures(t *testing.T) {
 	e := newEnv(t, 1)
 	broken := errors.New("broken")
 	e.tokens.errs["example-org/broken"] = broken
-	e.tokens.errs["example-org/gone"] = fmt.Errorf("wrapped: %w", github.ErrNotInstalled)
+	e.tokens.errs["example-org/gone"] = fmt.Errorf("wrapped: %w", vcs.ErrNotAccessible)
 	e.enqueue("example-org/broken", queue.TriggerSchedule, queue.Queued)
 	e.enqueue("example-org/gone", queue.TriggerSchedule, queue.Queued)
 	e.enqueue("example-org/app", queue.TriggerSchedule, queue.Queued)
@@ -183,7 +183,7 @@ func TestStartFailures(t *testing.T) {
 		t.Error("a failing repository blocked the queue")
 	}
 	if len(e.jobs("example-org/gone")) != 0 {
-		t.Error("the Job of a repository without the App was kept")
+		t.Error("the Job of a repository without access was kept")
 	}
 	if len(e.jobs("example-org/broken")) != 1 {
 		t.Error("the Job was dropped after a temporary error")

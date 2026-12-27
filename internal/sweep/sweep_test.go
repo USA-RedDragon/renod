@@ -10,21 +10,21 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/filter"
-	"github.com/USA-RedDragon/renovate-server/internal/github"
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/sweep"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
 const repoA = "example-org/a"
 
 type lister struct {
-	repos []github.Repository
+	repos []vcs.Repository
 	err   error
 	calls atomic.Int32
 }
 
-func (l *lister) Repositories(context.Context) ([]github.Repository, error) {
+func (l *lister) Repositories(context.Context) ([]vcs.Repository, error) {
 	l.calls.Add(1)
 	return l.repos, l.err
 }
@@ -32,7 +32,7 @@ func (l *lister) Repositories(context.Context) ([]github.Repository, error) {
 func TestSweepContinuesAfterErrors(t *testing.T) {
 	t.Parallel()
 	listErr, queueErr := errors.New("list"), errors.New("queue")
-	l := &lister{err: listErr, repos: []github.Repository{
+	l := &lister{err: listErr, repos: []vcs.Repository{
 		{FullName: repoA},
 		{FullName: "example-org/old", Archived: true},
 		{FullName: "mallory/b"},
@@ -59,7 +59,7 @@ func TestSweepStopsOnCancellation(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	l := &lister{repos: []github.Repository{{FullName: repoA}, {FullName: "example-org/b"}}}
+	l := &lister{repos: []vcs.Repository{{FullName: repoA}, {FullName: "example-org/b"}}}
 	var attempted []string
 	s := sweep.New(l, filter.New([]string{"example-org/*"}, true), func(_ context.Context, name string) error {
 		attempted = append(attempted, name)

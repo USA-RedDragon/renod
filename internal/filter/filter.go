@@ -5,7 +5,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/USA-RedDragon/renovate-server/internal/github"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 )
 
 // Filter selects repositories by name and state.
@@ -24,7 +24,7 @@ func New(globs []string, forks bool) *Filter {
 }
 
 // Match reports whether Renovate runs on the repository.
-func (f *Filter) Match(repo github.Repository) bool {
+func (f *Filter) Match(repo vcs.Repository) bool {
 	if repo.Archived || repo.Disabled || (repo.Fork && !f.forks) {
 		return false
 	}

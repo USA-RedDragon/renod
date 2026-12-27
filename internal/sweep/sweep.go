@@ -9,14 +9,14 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/filter"
-	"github.com/USA-RedDragon/renovate-server/internal/github"
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 )
 
-// Lister lists the repositories the GitHub App can access. It may return some
+// Lister lists the repositories accessible to the provider. It may return some
 // repositories together with an error.
 type Lister interface {
-	Repositories(ctx context.Context) ([]github.Repository, error)
+	Repositories(ctx context.Context) ([]vcs.Repository, error)
 }
 
 // Sweeper queues a run for every selected repository.

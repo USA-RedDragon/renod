@@ -189,7 +189,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) editAllowed(ctx context.Context, event string, p *payload) (bool, error) {
-	if p.Sender.ID <= 0 || !h.filter.Match(p.Repository) || (h.options.IgnoreBots && p.Sender.Type == botType) {
+	if p.Sender.ID <= 0 || !h.filter.Match(p.Repository.Metadata()) || (h.options.IgnoreBots && p.Sender.Type == botType) {
 		return false, nil
 	}
 	if h.options.AppBotID == nil {
@@ -233,7 +233,7 @@ func (h *Handler) enqueueAll(ctx context.Context, w http.ResponseWriter, event s
 		if ctx.Err() != nil {
 			break
 		}
-		if !h.filter.Match(repo) {
+		if !h.filter.Match(repo.Metadata()) {
 			continue
 		}
 		if err := h.enqueue(ctx, repo.FullName); err != nil {

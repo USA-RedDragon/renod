@@ -3,6 +3,8 @@
 package github
 
 import (
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+
 	"bytes"
 	"context"
 	"crypto"
@@ -34,8 +36,6 @@ const (
 )
 
 var (
-	// ErrNotInstalled is returned for a repository the App cannot access.
-	ErrNotInstalled = errors.New("the GitHub App is not installed on the repository")
 	// ErrInvalidKey is returned for a private key that is not an RSA key in PEM form.
 	ErrInvalidKey = errors.New("the GitHub App private key is not an RSA key in PEM form")
 )
@@ -67,6 +67,10 @@ type Repository struct {
 	Archived      bool   `json:"archived"`
 	Disabled      bool   `json:"disabled"`
 	Fork          bool   `json:"fork"`
+}
+
+func (r Repository) Metadata() vcs.Repository {
+	return vcs.Repository{FullName: r.FullName, Archived: r.Archived, Disabled: r.Disabled, Fork: r.Fork}
 }
 
 // Client calls the API as a GitHub App.
@@ -235,7 +239,7 @@ func (c *Client) RepositoryToken(ctx context.Context, fullName string) (string, 
 	if _, err := do(ctx, c.http, http.MethodGet, c.endpoint+path, jwt, nil, &installation); err != nil {
 		var status *StatusError
 		if errors.As(err, &status) && status.Status == http.StatusNotFound {
-			return "", fmt.Errorf("%w: %s", ErrNotInstalled, fullName)
+			return "", fmt.Errorf("%w: %s", vcs.ErrNotAccessible, fullName)
 		}
 		return "", err
 	}

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/github"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -30,11 +30,11 @@ var errStartUnknown = errors.New("job start could not be confirmed")
 func (q *Queue) start(ctx context.Context, job *batchv1.Job) error {
 	repository := job.Annotations[annotationRepository]
 	token, err := q.tokens.RepositoryToken(ctx, repository)
-	if errors.Is(err, github.ErrNotInstalled) {
+	if errors.Is(err, vcs.ErrNotAccessible) {
 		if dropErr := q.dropJob(ctx, job); dropErr != nil {
 			return dropErr
 		}
-		slog.Warn("Dropped a run: the GitHub App cannot access the repository", "repository", repository)
+		slog.Warn("Dropped a run: the repository is no longer accessible", "repository", repository)
 		return err
 	}
 	if err != nil {
@@ -211,7 +211,7 @@ func (q *Queue) dispatch(ctx context.Context, jobs []batchv1.Job) error {
 			continue
 		}
 		err := q.start(ctx, job)
-		if errors.Is(err, github.ErrNotInstalled) {
+		if errors.Is(err, vcs.ErrNotAccessible) {
 			left--
 			continue
 		}

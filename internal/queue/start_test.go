@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/github"
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -202,7 +202,7 @@ func TestUnstoredTokenRevoked(t *testing.T) {
 	}
 }
 
-func TestAmbiguousStartThenInstallationRemoved(t *testing.T) {
+func TestAmbiguousStartThenAccessLost(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 1)
 	e.enqueue(recoveryRepo, queue.TriggerManual, queue.Queued)
@@ -210,7 +210,7 @@ func TestAmbiguousStartThenInstallationRemoved(t *testing.T) {
 	if err := e.queue.Reconcile(t.Context()); !errors.Is(err, io.ErrUnexpectedEOF) || len(e.tokens.revoked) != 0 {
 		t.Fatal("ambiguous start revoked")
 	}
-	e.tokens.errs[recoveryRepo] = github.ErrNotInstalled
+	e.tokens.errs[recoveryRepo] = vcs.ErrNotAccessible
 	e.restart(manifest, 1)
 	e.reconcile()
 	if len(e.tokens.revoked) != 1 || len(e.jobs(recoveryRepo)) != 0 {
