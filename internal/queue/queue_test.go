@@ -99,6 +99,24 @@ func (e *env) jobs(repo string) []batchv1.Job {
 	return out
 }
 
+func TestCheckAPI(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 1)
+	if err := e.queue.CheckAPI(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	unavailable := errors.New("unavailable")
+	e.client.PrependReactor("list", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		if a.GetNamespace() != namespace {
+			t.Error("checked the wrong namespace")
+		}
+		return true, nil, unavailable
+	})
+	if err := e.queue.CheckAPI(t.Context()); !errors.Is(err, unavailable) {
+		t.Errorf("check after outage = %v", err)
+	}
+}
+
 func TestConcurrentEnqueue(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 1)

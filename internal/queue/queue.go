@@ -105,6 +105,12 @@ func jobState(job *batchv1.Job) (state, batchv1.JobConditionType) {
 	return stateRunning, ""
 }
 
+// CheckAPI verifies that this replica can read the queue without reconciling it.
+func (q *Queue) CheckAPI(ctx context.Context) error {
+	_, err := q.jobs.List(ctx, metav1.ListOptions{Limit: 1})
+	return err
+}
+
 func (q *Queue) list(ctx context.Context, selector string) ([]batchv1.Job, error) {
 	labels := labelManagedBy + "=" + managedBy
 	if selector != "" {

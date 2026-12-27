@@ -18,27 +18,34 @@ import (
 const (
 	readHeaderTimeout = 2 * time.Second
 	readTimeout       = 30 * time.Second
-	shutdownTimeout   = 10 * time.Second
+	probeTimeout      = 2 * time.Second
 )
 
 // Server is the HTTP server.
 type Server struct {
-	http  *http.Server
-	ready atomic.Bool
+	http     *http.Server
+	draining atomic.Bool
 }
 
 // New returns a server for the given address.
-func New(bind string, port uint16, webhook http.Handler, gatherer prometheus.Gatherer) *Server {
+func New(bind string, port uint16, webhook http.Handler, gatherer prometheus.Gatherer, check func(context.Context) error) *Server {
 	s := &Server{}
 	mux := http.NewServeMux()
-	mux.Handle("POST /webhook", webhook)
+	mux.HandleFunc("POST /webhook", func(w http.ResponseWriter, r *http.Request) {
+		if s.draining.Load() {
+			w.Header().Set("Connection", "close")
+		}
+		webhook.ServeHTTP(w, r)
+	})
 	mux.Handle("GET /metrics", promhttp.HandlerFor(gatherer, promhttp.HandlerOpts{}))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
-		if !s.ready.Load() {
-			http.Error(w, "the Kubernetes API has not answered yet", http.StatusServiceUnavailable)
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), probeTimeout)
+		defer cancel()
+		if s.draining.Load() || check(ctx) != nil || s.draining.Load() {
+			http.Error(w, "not ready", http.StatusServiceUnavailable)
 			return
 		}
 		w.WriteHeader(http.StatusOK)
@@ -56,14 +63,11 @@ func New(bind string, port uint16, webhook http.Handler, gatherer prometheus.Gat
 	return s
 }
 
-// SetReady makes the readiness endpoint succeed.
-func (s *Server) SetReady() { s.ready.Store(true) }
-
 // Handler returns the routes of the server.
 func (s *Server) Handler() http.Handler { return s.http.Handler }
 
-// Run serves until ctx ends, then waits for open requests.
-func (s *Server) Run(ctx context.Context) error {
+// Run withdraws readiness when ctx ends, allows time for routing changes, then drains requests.
+func (s *Server) Run(ctx context.Context, drainDelay, shutdownTimeout time.Duration) error {
 	var config net.ListenConfig
 	listener, err := config.Listen(ctx, "tcp", s.http.Addr)
 	if err != nil {
@@ -76,6 +80,8 @@ func (s *Server) Run(ctx context.Context) error {
 		return fmt.Errorf("serve: %w", err)
 	case <-ctx.Done():
 	}
+	s.draining.Store(true)
+	time.Sleep(drainDelay)
 	stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
 	if err := s.http.Shutdown(stop); err != nil {

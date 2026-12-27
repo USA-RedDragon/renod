@@ -149,7 +149,7 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 	}
 	f := filter.New(cfg.Repositories, cfg.Forks)
 	hook := webhook.New(cfg.GitHub.WebhookSecret, f, enqueueFor(q, queue.TriggerWebhook), m, gh.InstallationRepositories)
-	srv := server.New(cfg.HTTP.Bind, cfg.HTTP.Port, hook, registry)
+	srv := server.New(cfg.HTTP.Bind, cfg.HTTP.Port, hook, registry, q.CheckAPI)
 
 	ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -158,16 +158,14 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 		q.Run(ctx, cfg.Jobs.PollInterval, func(err error) {
 			if err != nil {
 				slog.Error("Queue pass failed", "error", err)
-				return
 			}
-			srv.SetReady()
 		})
 	})
 	if cfg.Schedule.Enabled {
 		sweeper := sweep.New(gh, f, enqueueFor(q, queue.TriggerSchedule), m)
 		wg.Go(func() { sweeper.Run(ctx, cfg.Schedule.Interval) })
 	}
-	err = srv.Run(ctx)
+	err = srv.Run(ctx, 5*time.Second, 10*time.Second)
 	stop()
 	wg.Wait()
 	slog.Info("Stopped")

@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,7 +13,8 @@ import (
 func TestRoutes(t *testing.T) {
 	t.Parallel()
 	webhook := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusAccepted) })
-	s := server.New("[::]", 0, webhook, prometheus.NewRegistry())
+	apiErr := context.DeadlineExceeded
+	s := server.New("[::]", 0, webhook, prometheus.NewRegistry(), func(context.Context) error { return apiErr })
 	check := func(method, path string, want int) {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -27,6 +29,8 @@ func TestRoutes(t *testing.T) {
 	check(http.MethodGet, "/healthz", http.StatusOK)
 	check(http.MethodGet, "/metrics", http.StatusOK)
 	check(http.MethodGet, "/readyz", http.StatusServiceUnavailable)
-	s.SetReady()
+	apiErr = nil
 	check(http.MethodGet, "/readyz", http.StatusOK)
+	apiErr = context.DeadlineExceeded
+	check(http.MethodGet, "/readyz", http.StatusServiceUnavailable)
 }
