@@ -59,6 +59,64 @@ func TestTTLAfterRestart(t *testing.T) {
 	}
 }
 
+func TestSettleFailureDoesNotReplayRerun(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 2)
+	e.enqueue(recoveryRepo, queue.TriggerSchedule, queue.Queued)
+	e.reconcile()
+	e.enqueue(recoveryRepo, queue.TriggerManual, queue.Rerun)
+	name := e.finish(recoveryRepo, batchv1.JobComplete)
+	e.enqueue(recoveryRepo, queue.TriggerSchedule, queue.Queued)
+	const other = "test/other"
+	e.enqueue(other, queue.TriggerSchedule, queue.Queued)
+	failed := errors.New("settle failed")
+	block := true
+	e.client.PrependReactor("patch", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		if p, ok := a.(clienttesting.PatchAction); ok && p.GetName() == name && block {
+			return true, nil, failed
+		}
+		return false, nil, nil
+	})
+	if err := e.queue.Reconcile(t.Context()); !errors.Is(err, failed) {
+		t.Fatalf("got %v, want settlement failure", err)
+	}
+	if e.running(other) != 1 {
+		t.Fatal("unrelated repository blocked")
+	}
+	block = false
+	e.restart(manifest, 2)
+	e.reconcile()
+	if e.running(recoveryRepo) != 1 {
+		t.Fatal("missing rerun")
+	}
+	for _, job := range e.jobs(recoveryRepo) {
+		if active(&job) && job.Annotations["renovate-server/trigger"] != string(queue.TriggerManual) {
+			t.Fatal("did not promote queued job")
+		}
+	}
+	e.finish(recoveryRepo, batchv1.JobComplete)
+	e.reconcile()
+	if len(e.jobs(recoveryRepo)) != 2 {
+		t.Error("settlement retry duplicated a rerun")
+	}
+}
+
+func TestFinishedBetweenPasses(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 1)
+	e.enqueue(recoveryRepo, queue.TriggerSchedule, queue.Queued)
+	e.reconcile()
+	e.enqueue(recoveryRepo, queue.TriggerWebhook, queue.Rerun)
+	e.finish(recoveryRepo, batchv1.JobComplete)
+	e.enqueue(recoveryRepo, queue.TriggerManual, queue.Queued)
+	e.reconcile()
+	e.finish(recoveryRepo, batchv1.JobComplete)
+	e.reconcile()
+	if len(e.jobs(recoveryRepo)) != 2 {
+		t.Error("rerun did not coalesce")
+	}
+}
+
 func TestFailedRerunDeletesFinishedToken(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 1)

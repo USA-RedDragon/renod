@@ -93,7 +93,7 @@ func (q *Queue) Reconcile(ctx context.Context) error {
 	}
 
 	var queued []*batchv1.Job
-	running := map[string]bool{}
+	blocked := map[string]bool{}
 	count := 0
 	waiting := map[types.UID]bool{}
 	for i := range jobs {
@@ -102,9 +102,14 @@ func (q *Queue) Reconcile(ctx context.Context) error {
 			queued = append(queued, &jobs[i])
 			waiting[jobs[i].UID] = true
 		case stateRunning:
-			running[jobs[i].Labels[labelRepository]] = true
+			blocked[jobs[i].Labels[labelRepository]] = true
 			count++
 		case stateFinished:
+			// Starting a successor before its predecessor is settled can replay
+			// the same rerun on the next pass.
+			if jobs[i].Annotations[annotationSettled] == "" && jobs[i].Annotations[annotationRerun] != "" {
+				blocked[jobs[i].Labels[labelRepository]] = true
+			}
 		}
 	}
 	for uid := range q.retryAt {
@@ -118,7 +123,7 @@ func (q *Queue) Reconcile(ctx context.Context) error {
 		if count >= q.concurrency {
 			break
 		}
-		if running[job.Labels[labelRepository]] || time.Now().Before(q.retryAt[job.UID]) {
+		if blocked[job.Labels[labelRepository]] || time.Now().Before(q.retryAt[job.UID]) {
 			continue
 		}
 		err := q.start(ctx, job)
@@ -132,7 +137,7 @@ func (q *Queue) Reconcile(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
-		running[job.Labels[labelRepository]] = true
+		blocked[job.Labels[labelRepository]] = true
 		count++
 		left--
 	}
