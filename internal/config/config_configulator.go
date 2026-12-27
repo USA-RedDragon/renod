@@ -85,7 +85,7 @@ func configApplyDefaults(cfg *Config, _ string, set configulator.SetOrigin) erro
 	set("forks", configulator.LayerDefault, "default tag")
 	cfg.Schedule.Enabled = true
 	set("schedule.enabled", configulator.LayerDefault, "default tag")
-	cfg.Schedule.Interval = time.Duration(int64(900000000000))
+	cfg.Schedule.Interval = time.Duration(int64(3600000000000))
 	set("schedule.interval", configulator.LayerDefault, "default tag")
 	cfg.Jobs.Template = "job.yaml"
 	set("jobs.template", configulator.LayerDefault, "default tag")
@@ -374,7 +374,7 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 	fs.StringSlice(names[8], nil, "At least one repository glob, such as example-org/*. Matching ignores case")
 	fs.Bool(names[9], true, "Run on repositories that are forks")
 	fs.Bool(names[10], true, "Queue every repository at startup and then once per interval")
-	fs.Duration(names[11], time.Duration(int64(900000000000)), "Time between sweeps")
+	fs.Duration(names[11], time.Duration(int64(3600000000000)), "Time between sweeps")
 	fs.String(names[12], "job.yaml", "Path of the Kubernetes Job manifest that each run is made from")
 	fs.Var(impl.NewInt(2), names[13], "Number of Renovate Jobs that run at the same time")
 	fs.String(names[14], "", "Namespace of the Jobs. Defaults to the namespace of the pod")

@@ -52,7 +52,7 @@ type GitHub struct {
 // Schedule is the configuration of the periodic sweep.
 type Schedule struct {
 	Enabled  bool          `name:"enabled" description:"Queue every repository at startup and then once per interval" default:"true"`
-	Interval time.Duration `name:"interval" description:"Time between sweeps" default:"15m"`
+	Interval time.Duration `name:"interval" description:"Time between sweeps" default:"1h"`
 }
 
 // Jobs is the configuration of the Renovate Jobs.

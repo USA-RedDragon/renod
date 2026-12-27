@@ -28,7 +28,7 @@ schedule:
   # Queue every repository at startup and then once per interval
   enabled: true
   # Time between sweeps
-  interval: "15m"
+  interval: "1h"
 # Renovate Jobs
 jobs:
   # Path of the Kubernetes Job manifest that each run is made from

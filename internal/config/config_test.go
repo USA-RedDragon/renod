@@ -36,7 +36,7 @@ func TestLoadDefaults(t *testing.T) {
 	if len(cfg.Repositories) != 2 || cfg.Repositories[1] != "alice/tool" {
 		t.Errorf("repositories = %q", cfg.Repositories)
 	}
-	if !cfg.Forks || !cfg.Schedule.Enabled || cfg.Schedule.Interval != 15*time.Minute || cfg.Jobs.Concurrency != 2 {
+	if !cfg.Forks || !cfg.Schedule.Enabled || cfg.Schedule.Interval != time.Hour || cfg.Jobs.Concurrency != 2 {
 		t.Errorf("unexpected defaults: %+v", cfg)
 	}
 }
