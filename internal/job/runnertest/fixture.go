@@ -36,6 +36,9 @@ type Fixture interface {
 	// Finish releases a controlled worker and waits for its terminal result.
 	Finish(id string, result Result)
 	Observe() Evidence
+	// HoldStart closes entered at the next prepared launch and waits for resume
+	// before the worker can claim execution, without holding a shared store lock.
+	HoldStart(entered chan<- struct{}, resume <-chan struct{})
 	// Restart abandons volatile clients, preserving storage and live workers.
 	Restart()
 	Check(context.Context) error

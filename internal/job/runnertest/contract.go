@@ -19,21 +19,35 @@ const (
 // Run tests each scenario against fresh storage using real controllers.
 func Run(t *testing.T, factory Factory) {
 	t.Helper()
-	for name, scenario := range map[string]func(*suite){
+	run(t, factory, 2, map[string]func(*suite){
 		"recovery":               recovery,
 		"interrupted settlement": interruptedSettlement,
 		"cleanup pending":        cleanupPending,
 		"unknown start":          unknownStart,
 		"watch":                  watchChanges,
 		"conditional drop":       conditionalDrop,
-	} {
+	})
+}
+
+// Handoff checks that even a stale leader cannot exceed a single slot.
+func Handoff(t *testing.T, factory Factory) {
+	t.Helper()
+	run(t, factory, 1, map[string]func(*suite){
+		"handoff during acquire": duringAcquire,
+		"handoff during launch":  func(s *suite) { handoff(s, s.HoldStart) },
+	})
+}
+
+func run(t *testing.T, factory Factory, limit int, scenarios map[string]func(*suite)) {
+	t.Helper()
+	for name, scenario := range scenarios {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f := factory(t, Options{Concurrency: 2, TTL: time.Hour, Deadline: time.Minute})
+			f := factory(t, Options{Concurrency: limit, TTL: time.Hour, Deadline: time.Minute})
 			if err := f.Check(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			s := &suite{t: t, Fixture: f, issuer: &Recorder{}}
+			s := &suite{t: t, Fixture: f, limit: limit, issuer: &Recorder{}}
 			s.open()
 			scenario(s)
 		})
@@ -43,6 +57,7 @@ func Run(t *testing.T, factory Factory) {
 type suite struct {
 	Fixture
 	t          *testing.T
+	limit      int
 	issuer     *Recorder
 	runner     job.Runner
 	controller *job.Controller
@@ -54,14 +69,14 @@ func (s *suite) open() {
 }
 
 func (s *suite) newController(r job.Runner) *job.Controller {
-	return job.New(r, s.issuer, 2, metrics.New(prometheus.NewRegistry()))
+	return job.New(r, s.issuer, s.limit, metrics.New(prometheus.NewRegistry()))
 }
 
 func (s *suite) restart() { s.Restart(); s.open() }
 
 func (s *suite) enqueue(repo string, trigger queue.Trigger, want queue.Outcome) {
 	s.t.Helper()
-	c := job.New(s.Open(nil), nil, 2, metrics.New(prometheus.NewRegistry()))
+	c := job.New(s.Open(nil), nil, s.limit, metrics.New(prometheus.NewRegistry()))
 	if got, err := c.Enqueue(s.t.Context(), repo, trigger); err != nil || got != want {
 		s.t.Fatalf("enqueue %s (%s): %q, %v; want %q", repo, trigger, got, err, want)
 	}

@@ -2,6 +2,7 @@ package kubernetes_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -23,6 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
+	clientgo "k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	batchclient "k8s.io/client-go/kubernetes/typed/batch/v1"
 	clienttesting "k8s.io/client-go/testing"
@@ -34,6 +36,7 @@ type fixture struct {
 	template      *kubernetes.Template
 	mu            sync.Mutex
 	starts, exits []string
+	gate          func()
 }
 
 func newFixture(t *testing.T, opts runnertest.Options) runnertest.Fixture {
@@ -126,7 +129,8 @@ func (v *versionedTracker) Update(gvr schema.GroupVersionResource, obj runtime.O
 
 func (f *fixture) backend(issuer runnertest.Issuer) *fixtureRunner {
 	source := &watchSource{JobInterface: f.client.BatchV1().Jobs(namespace)}
-	return &fixtureRunner{Runner: kubernetes.New(f.client, namespace, source, f.template, issuer), source: source}
+	client := &launchClient{Interface: f.client, BatchV1Interface: f.client.BatchV1(), JobInterface: source, fixture: f}
+	return &fixtureRunner{Runner: kubernetes.New(client, namespace, source, f.template, issuer), source: source}
 }
 
 func (f *fixture) Open(issuer runnertest.Issuer) job.Runner { return f.backend(issuer) }
@@ -213,4 +217,37 @@ func (f *fixture) Observe() runnertest.Evidence {
 		evidence.Owners = append(evidence.Owners, string(secret.OwnerReferences[0].UID))
 	}
 	return evidence
+}
+func (f *fixture) HoldStart(entered chan<- struct{}, resume <-chan struct{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.gate = func() { close(entered); <-resume }
+}
+
+// Blocking a reactor would hold the fake client lock and prevent takeover.
+type launchClient struct {
+	clientgo.Interface
+	batchclient.BatchV1Interface
+	batchclient.JobInterface
+	fixture *fixture
+}
+
+func (c *launchClient) BatchV1() batchclient.BatchV1Interface { return c }
+func (c *launchClient) Jobs(string) batchclient.JobInterface  { return c }
+func (c *launchClient) Patch(ctx context.Context, name string, kind types.PatchType, data []byte, opts metav1.PatchOptions, resources ...string) (*batchv1.Job, error) {
+	var change batchv1.Job
+	if err := json.Unmarshal(data, &change); err != nil {
+		return nil, err
+	}
+	if change.Spec.Suspend != nil && !*change.Spec.Suspend {
+		f := c.fixture
+		f.mu.Lock()
+		gate := f.gate
+		f.gate = nil
+		f.mu.Unlock()
+		if gate != nil {
+			gate()
+		}
+	}
+	return c.JobInterface.Patch(ctx, name, kind, data, opts, resources...)
 }
