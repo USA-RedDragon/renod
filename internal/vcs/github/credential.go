@@ -31,14 +31,18 @@ func (c *Client) Release(ctx context.Context, credential vcs.Credential) error {
 }
 
 func (c *Client) release(ctx context.Context, credential vcs.Credential) error {
-	expires, _ := time.Parse(time.RFC3339Nano, credential.ExpiresBy)
-	if credential.Value == "" || (!expires.IsZero() && !time.Now().Before(expires)) {
+	if credential.Value == "" || expiredCredential(credential) {
 		return nil
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	return c.revoke(ctx, credential.Value)
+}
+
+func expiredCredential(credential vcs.Credential) bool {
+	expires, err := time.Parse(time.RFC3339Nano, credential.ExpiresBy)
+	return err == nil && !expires.IsZero() && !time.Now().Before(expires)
 }
 
 // Discard takes responsibility for a credential no longer held by the runner.

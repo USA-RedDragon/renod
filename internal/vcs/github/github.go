@@ -90,16 +90,21 @@ type Client struct {
 	botID            atomic.Int64
 	botLookup        chan struct{}
 
-	mints       chan struct{}
-	mintWorkers sync.WaitGroup
-	draining    bool
-	revokeMu    sync.Mutex
-	pending     map[vcs.Credential]bool
-	store       vcs.ReleaseStore
-	batch       chan struct{}
-	writing     bool
-	blocked     bool
-	discarded   bool
+	mints          chan struct{}
+	mintWorkers    sync.WaitGroup
+	draining       bool
+	revokeMu       sync.Mutex
+	pending        map[vcs.Credential]pendingRelease
+	store          vcs.ReleaseStore
+	storeGate      chan struct{}
+	retryGate      chan struct{}
+	retryCancel    context.CancelFunc
+	retryAfter     vcs.Credential
+	batch          chan struct{}
+	writing        bool
+	blocked        bool
+	cooldownUntil  time.Time
+	cooldownStatus int
 }
 
 // New returns a client for the App with the given ID and PEM private key.
@@ -133,7 +138,9 @@ func New(endpoint string, appID int64, privateKey string, client *http.Client) (
 		installationHTTP: &installationHTTP,
 		botLookup:        make(chan struct{}, 1),
 		mints:            make(chan struct{}, 16),
-		pending:          make(map[vcs.Credential]bool),
+		pending:          make(map[vcs.Credential]pendingRelease),
+		storeGate:        make(chan struct{}, 1),
+		retryGate:        make(chan struct{}, 1),
 	}, nil
 }
 
@@ -288,10 +295,16 @@ func (c *Client) begin() bool {
 func (c *Client) Drain(ctx context.Context) {
 	c.revokeMu.Lock()
 	c.draining = true
+	if c.retryCancel != nil {
+		c.retryCancel()
+	}
 	c.revokeMu.Unlock()
 	c.mintWorkers.Wait()
-	if c.discarded {
-		c.RetryRevocations(ctx)
+	c.revokeMu.Lock()
+	pending := len(c.pending) != 0
+	c.revokeMu.Unlock()
+	if pending {
+		c.retryRevocations(ctx, retryDrain)
 	}
 }
 

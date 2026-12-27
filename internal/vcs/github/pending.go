@@ -3,7 +3,6 @@ package github
 import (
 	"context"
 	"log/slog"
-	"maps"
 	"slices"
 	"time"
 
@@ -11,6 +10,12 @@ import (
 )
 
 const storeTimeout = 2 * time.Second
+
+// Persisted local discards stay tracked so shutdown can attempt those whose
+// original DELETE was suppressed by cancellation or cooldown.
+type pendingRelease struct {
+	unsaved, deferred bool
+}
 
 // SetReleaseStore configures the shared credential store before the first request.
 func (c *Client) SetReleaseStore(store vcs.ReleaseStore) { c.store = store }
@@ -26,20 +31,29 @@ func (c *Client) discard(ctx context.Context, credential vcs.Credential) {
 	if _, err := time.Parse(time.RFC3339Nano, credential.ExpiresBy); err != nil {
 		credential.ExpiresBy = time.Now().Add(tokenLifetime).UTC().Format(time.RFC3339Nano)
 	}
-	if err := c.Release(ctx, credential); err == nil {
+	err := c.Release(ctx, credential)
+	if err == nil {
 		return
 	}
+	deferred := ctx.Err() != nil || isRevocationPaused(err)
 	c.revokeMu.Lock()
-	c.discarded = true
-	c.pending[credential] = true
-	if c.store != nil && c.batch == nil {
-		c.batch = make(chan struct{})
+	if previous, ok := c.pending[credential]; ok {
+		previous.deferred = previous.deferred && deferred
+		c.pending[credential] = previous
+	} else {
+		c.pending[credential] = pendingRelease{unsaved: true, deferred: deferred}
+	}
+	var done chan struct{}
+	if c.store != nil && !c.draining {
+		if c.batch == nil {
+			c.batch = make(chan struct{})
+		}
+		done = c.batch
 		if !c.writing {
 			c.writing = true
 			c.mintWorkers.Go(c.flush)
 		}
 	}
-	done := c.batch
 	c.revokeMu.Unlock()
 	if done != nil {
 		select {
@@ -57,106 +71,102 @@ func (c *Client) flush() {
 	for c.batch != nil {
 		done := c.batch
 		c.batch = nil
-		add := slices.Collect(maps.Keys(c.pending))
-		c.revokeMu.Unlock()
-		ok := c.update(context.Background(), add, nil)
-		c.revokeMu.Lock()
-		if ok {
-			for _, cred := range add {
-				delete(c.pending, cred)
-			}
+		if !c.draining {
+			c.revokeMu.Unlock()
+			c.persistPending(context.Background(), nil)
+			c.revokeMu.Lock()
 		}
-		c.blocked = len(c.pending) > 0 && !ok
 		close(done)
 	}
 	c.writing = false
 	c.revokeMu.Unlock()
 }
 
-func (c *Client) update(ctx context.Context, add, remove []vcs.Credential) bool {
-	if c.store == nil || len(add)+len(remove) == 0 {
+func enterGate(ctx context.Context, gate chan<- struct{}) bool {
+	if ctx.Err() != nil {
 		return false
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case gate <- struct{}{}:
+		return true
+	}
+}
+
+func (c *Client) sharedPending(ctx context.Context) []vcs.Credential {
+	if c.store == nil {
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
-	if err := c.store.UpdateReleases(ctx, add, remove); err != nil {
-		slog.ErrorContext(ctx, "Could not persist pending token releases", "add", len(add), "remove", len(remove))
-		return false
+	if !enterGate(ctx, c.storeGate) {
+		return nil
 	}
-	return true
+	defer func() { <-c.storeGate }()
+	entries, err := c.store.PendingReleases(ctx)
+	if err != nil {
+		slog.ErrorContext(ctx, "Could not read pending token releases")
+		return nil
+	}
+	return entries
 }
 
-// RetryRevocations retries outstanding releases with one shared HTTP budget.
-func (c *Client) RetryRevocations(ctx context.Context) {
-	c.revokeMu.Lock()
-	pending := maps.Clone(c.pending)
-	c.revokeMu.Unlock()
-	if c.store != nil {
-		read, cancel := context.WithTimeout(ctx, storeTimeout)
-		entries, err := c.store.PendingReleases(read)
-		cancel()
-		if err != nil {
-			slog.ErrorContext(ctx, "Could not read pending token releases")
-		}
-		for _, cred := range entries {
-			pending[cred] = false
-		}
+func (c *Client) persistPending(ctx context.Context, remove []vcs.Credential) {
+	if c.store == nil {
+		c.recordPending(nil, remove, true)
+		return
 	}
-	retry, cancel := context.WithTimeout(ctx, revokeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
-	var add, remove []vcs.Credential
-	for cred, local := range pending {
-		if c.release(retry, cred) == nil {
-			remove = append(remove, cred)
-		} else if local {
+	if !enterGate(ctx, c.storeGate) {
+		c.recordPending(nil, nil, false)
+		return
+	}
+	defer func() { <-c.storeGate }()
+	add := c.unsavedPending(remove)
+	if len(add)+len(remove) == 0 {
+		c.recordPending(nil, nil, true)
+		return
+	}
+	if err := c.store.UpdateReleases(ctx, add, remove); err != nil {
+		slog.ErrorContext(ctx, "Could not persist pending token releases", "add", len(add), "remove", len(remove))
+		c.recordPending(nil, nil, false)
+		return
+	}
+	c.recordPending(add, remove, true)
+}
+
+func (c *Client) unsavedPending(remove []vcs.Credential) []vcs.Credential {
+	c.revokeMu.Lock()
+	defer c.revokeMu.Unlock()
+	var add []vcs.Credential
+	for cred, state := range c.pending {
+		if expiredCredential(cred) {
+			delete(c.pending, cred)
+		} else if state.unsaved && !slices.Contains(remove, cred) {
 			add = append(add, cred)
 		}
 	}
-	saved := c.update(ctx, add, remove)
+	return add
+}
+
+func (c *Client) recordPending(add, remove []vcs.Credential, saved bool) {
 	c.revokeMu.Lock()
 	defer c.revokeMu.Unlock()
 	for _, cred := range remove {
 		delete(c.pending, cred)
 	}
-	if saved {
-		for _, cred := range add {
-			delete(c.pending, cred)
-		}
+	for _, cred := range add {
+		state := c.pending[cred]
+		state.unsaved = false
+		c.pending[cred] = state
 	}
-	if len(c.pending) == 0 {
-		c.blocked = false
-	}
-}
-
-// RunLocalRetries retries a failed store write even on a follower.
-func (c *Client) RunLocalRetries(ctx context.Context) {
-	ticker := time.NewTicker(time.Minute)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
+	for _, state := range c.pending {
+		if state.unsaved {
+			c.blocked = c.blocked || !saved
 			return
-		case <-ticker.C:
-			c.revokeMu.Lock()
-			blocked := c.blocked
-			c.revokeMu.Unlock()
-			if blocked {
-				c.RetryRevocations(ctx)
-			}
 		}
 	}
-}
-
-// RunRevocations recovers pending releases on election and while leading.
-func (c *Client) RunRevocations(ctx context.Context) {
-	ticker := time.NewTicker(15 * time.Second)
-	defer ticker.Stop()
-	for {
-		c.RetryRevocations(ctx)
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
+	c.blocked = false
 }
