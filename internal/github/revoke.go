@@ -40,7 +40,7 @@ func (c *Client) revoke(ctx context.Context, token string) error {
 
 // DiscardToken revokes a transient token, retaining failures in memory for retry.
 func (c *Client) DiscardToken(ctx context.Context, token string) {
-	expires := time.Now().Add(time.Hour)
+	expires := time.Now().Add(tokenLifetime)
 	if err := c.RevokeToken(ctx, token); err != nil {
 		slog.WarnContext(ctx, "Could not revoke GitHub installation token; will retry", "error", err)
 		c.revokeMu.Lock()
@@ -67,5 +67,19 @@ func (c *Client) RetryRevocations(ctx context.Context) {
 		c.revokeMu.Lock()
 		delete(c.pending, token)
 		c.revokeMu.Unlock()
+	}
+}
+
+// RunRevocations retries discarded tokens until shutdown.
+func (c *Client) RunRevocations(ctx context.Context) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			c.RetryRevocations(ctx)
+		}
 	}
 }

@@ -4,8 +4,10 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 )
 
 const manifest = `
@@ -39,7 +41,7 @@ func TestParseTemplateErrors(t *testing.T) {
 	for name, text := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := queue.ParseTemplate([]byte(text), ""); !errors.Is(err, queue.ErrInvalidTemplate) {
+			if _, err := queue.ParseTemplate([]byte(text), testPlatform()); !errors.Is(err, queue.ErrInvalidTemplate) {
 				t.Errorf("got %v, want ErrInvalidTemplate", err)
 			}
 		})
@@ -48,7 +50,11 @@ func TestParseTemplateErrors(t *testing.T) {
 
 func TestExampleTemplate(t *testing.T) {
 	t.Parallel()
-	if _, err := queue.LoadTemplate("../../job.example.yaml", "https://api.github.com"); err != nil {
+	if _, err := queue.LoadTemplate("../../job.example.yaml", testPlatform()); err != nil {
 		t.Error(err)
 	}
+}
+
+func testPlatform() vcs.Platform {
+	return vcs.Platform{Name: "example", Endpoint: "https://api.example.org", Deadline: time.Hour}
 }

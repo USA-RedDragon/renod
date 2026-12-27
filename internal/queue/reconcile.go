@@ -29,7 +29,7 @@ var errStartUnknown = errors.New("job start could not be confirmed")
 
 func (q *Queue) start(ctx context.Context, job *batchv1.Job) error {
 	repository := job.Annotations[annotationRepository]
-	token, err := q.tokens.RepositoryToken(ctx, repository)
+	token, err := q.tokens.Acquire(ctx, repository)
 	if errors.Is(err, vcs.ErrNotAccessible) {
 		if dropErr := q.dropJob(ctx, job); dropErr != nil {
 			return dropErr
@@ -41,7 +41,7 @@ func (q *Queue) start(ctx context.Context, job *batchv1.Job) error {
 		return fmt.Errorf("create the token of %s: %w", repository, err)
 	}
 	if ctx.Err() != nil {
-		q.tokens.DiscardToken(ctx, token)
+		q.tokens.Discard(ctx, token)
 		return ctx.Err()
 	}
 	secret := tokenSecret(job, token)
@@ -50,7 +50,7 @@ func (q *Queue) start(ctx context.Context, job *batchv1.Job) error {
 		stored, err = q.replaceToken(ctx, job, secret)
 	}
 	if err != nil {
-		q.tokens.DiscardToken(ctx, token)
+		q.tokens.Discard(ctx, token)
 		if errors.Is(err, errStartUnknown) {
 			return errStartUnknown
 		}

@@ -13,7 +13,6 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/filter"
 	"github.com/USA-RedDragon/renovate-server/internal/github"
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
-
 	"github.com/prometheus/client_golang/prometheus"
 )
 

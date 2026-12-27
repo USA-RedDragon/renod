@@ -3,8 +3,6 @@
 package github
 
 import (
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
-
 	"bytes"
 	"context"
 	"crypto"
@@ -25,6 +23,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 )
 
 const (

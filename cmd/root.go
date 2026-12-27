@@ -106,8 +106,8 @@ type jobQueue struct {
 	namespace string
 }
 
-func newQueue(cfg *config.Config, tokens queue.TokenSource, m *metrics.Metrics) (*jobQueue, error) {
-	template, err := queue.LoadTemplate(cfg.Jobs.Template, cfg.GitHub.Endpoint)
+func newQueue(cfg *config.Config, tokens queue.Credentials, m *metrics.Metrics) (*jobQueue, error) {
+	template, err := queue.LoadTemplate(cfg.Jobs.Template, github.Platform(cfg.GitHub.Endpoint))
 	if err != nil {
 		return nil, err
 	}
@@ -177,18 +177,7 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 	ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	var background sync.WaitGroup
-	background.Go(func() {
-		ticker := time.NewTicker(time.Minute)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				gh.RetryRevocations(ctx)
-			}
-		}
-	})
+	background.Go(func() { gh.RunRevocations(ctx) })
 	background.Go(func() {
 		leader.Run(ctx, q.client.CoordinationV1(), q.namespace, m, func(term context.Context) {
 			var workers sync.WaitGroup

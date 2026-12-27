@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -36,9 +37,7 @@ const (
 	annotationExpiry     = "renovate-server/token-expires-by"
 	annotationTTL        = "renovate-server/ttl-seconds-after-finished"
 
-	// An installation token expires after an hour, so a longer run would fail.
-	defaultDeadlineSeconds = 3600
-	defaultTTLSeconds      = 0
+	defaultTTLSeconds = 0
 
 	maxSlug    = 30
 	hashLength = 16
@@ -54,20 +53,20 @@ var (
 // Template is the Job manifest that each run is made from.
 type Template struct {
 	job      batchv1.Job
-	endpoint string
+	platform vcs.Platform
 }
 
-// LoadTemplate reads a Job manifest. endpoint is the GitHub API URL given to Renovate.
-func LoadTemplate(path, endpoint string) (*Template, error) {
+// LoadTemplate reads a Job manifest.
+func LoadTemplate(path string, platform vcs.Platform) (*Template, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read the Job template: %w", err)
 	}
-	return ParseTemplate(data, endpoint)
+	return ParseTemplate(data, platform)
 }
 
 // ParseTemplate is LoadTemplate for a manifest in memory.
-func ParseTemplate(data []byte, endpoint string) (*Template, error) {
+func ParseTemplate(data []byte, platform vcs.Platform) (*Template, error) {
 	var job batchv1.Job
 	if err := yaml.UnmarshalStrict(data, &job); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidTemplate, err)
@@ -83,13 +82,13 @@ func ParseTemplate(data []byte, endpoint string) (*Template, error) {
 		return nil, fmt.Errorf("%w: the %s container has no image", ErrInvalidTemplate, containerName)
 	}
 	setDefault(&job.Spec.BackoffLimit, 0)
-	setDefault(&job.Spec.ActiveDeadlineSeconds, defaultDeadlineSeconds)
+	setDefault(&job.Spec.ActiveDeadlineSeconds, int64(platform.Deadline/time.Second))
 	setDefault(&job.Spec.TTLSecondsAfterFinished, defaultTTLSeconds)
 	setDefault(&job.Spec.Template.Spec.AutomountServiceAccountToken, false)
 	if job.Spec.Template.Spec.RestartPolicy == "" {
 		job.Spec.Template.Spec.RestartPolicy = corev1.RestartPolicyNever
 	}
-	return &Template{job: job, endpoint: endpoint}, nil
+	return &Template{job: job, platform: platform}, nil
 }
 
 func setDefault[T any](field **T, value T) {
@@ -127,8 +126,8 @@ func (t *Template) build(repository, name string, trigger Trigger, now time.Time
 
 	container := &job.Spec.Template.Spec.Containers[renovateContainer(job)]
 	managed := []corev1.EnvVar{
-		{Name: "RENOVATE_PLATFORM", Value: "github"},
-		{Name: "RENOVATE_ENDPOINT", Value: t.endpoint},
+		{Name: "RENOVATE_PLATFORM", Value: t.platform.Name},
+		{Name: "RENOVATE_ENDPOINT", Value: t.platform.Endpoint},
 		{Name: "RENOVATE_REPOSITORIES", Value: repository},
 		{Name: "RENOVATE_TOKEN", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
 			LocalObjectReference: corev1.LocalObjectReference{Name: job.Name},
@@ -142,17 +141,17 @@ func (t *Template) build(repository, name string, trigger Trigger, now time.Time
 	return job
 }
 
-func tokenSecret(job *batchv1.Job, token string) *corev1.Secret {
+func tokenSecret(job *batchv1.Job, token vcs.Credential) *corev1.Secret {
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        job.Name,
-			Annotations: map[string]string{annotationExpiry: time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)},
+			Annotations: map[string]string{annotationExpiry: token.ExpiresBy},
 			Labels:      map[string]string{labelManagedBy: managedBy},
 			OwnerReferences: []metav1.OwnerReference{
 				{APIVersion: jobAPIVersion, Kind: jobKind, Name: job.Name, UID: job.UID},
 			},
 		},
-		Data: map[string][]byte{tokenKey: []byte(token)},
+		Data: map[string][]byte{tokenKey: []byte(token.Value)},
 	}
 }
 
@@ -169,7 +168,7 @@ func validRepository(name string) bool {
 	return regexp.MustCompile(`^[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$`).MatchString(name)
 }
 
-// GitHub names are case-insensitive, so the hash is too.
+// Queue identity is case-insensitive, including across restarts.
 func repositoryHash(repository string) string {
 	sum := sha256.Sum256([]byte(strings.ToLower(repository)))
 	return hex.EncodeToString(sum[:])[:hashLength]

@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 	"github.com/prometheus/client_golang/prometheus"
 	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -31,25 +33,28 @@ type tokens struct {
 	revokeErr error
 }
 
-func (s *tokens) RepositoryToken(_ context.Context, name string) (string, error) {
+func (s *tokens) Acquire(_ context.Context, name string) (vcs.Credential, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.minted = append(s.minted, name)
 	if err := s.errs[name]; err != nil {
-		return "", err
+		return vcs.Credential{}, err
 	}
-	return "token-of-" + name, nil
+	return vcs.Credential{Value: "token-of-" + name, ExpiresBy: time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)}, nil
 }
 
-func (s *tokens) RevokeToken(_ context.Context, token string) error {
+func (s *tokens) Release(_ context.Context, token vcs.Credential) error {
+	if expires, err := time.Parse(time.RFC3339Nano, token.ExpiresBy); err == nil && !time.Now().Before(expires) {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.revoked = append(s.revoked, token)
+	s.revoked = append(s.revoked, token.Value)
 	return s.revokeErr
 }
 
-func (s *tokens) DiscardToken(ctx context.Context, token string) {
-	_ = s.RevokeToken(ctx, token)
+func (s *tokens) Discard(ctx context.Context, token vcs.Credential) {
+	_ = s.Release(ctx, token)
 }
 
 type env struct {
@@ -62,7 +67,7 @@ type env struct {
 
 func newEnv(t *testing.T, concurrency int) *env {
 	t.Helper()
-	tmpl, err := queue.ParseTemplate([]byte(manifest), "https://api.github.com")
+	tmpl, err := queue.ParseTemplate([]byte(manifest), testPlatform())
 	if err != nil {
 		t.Fatal(err)
 	}

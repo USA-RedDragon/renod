@@ -1,14 +1,14 @@
 package github
 
 import (
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
-
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 )
 
 const pageSize = 100

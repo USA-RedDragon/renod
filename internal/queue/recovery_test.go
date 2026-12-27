@@ -20,7 +20,7 @@ const recoveryRepo = "test/recovery"
 
 func (e *env) restart(text string, limit int) {
 	e.t.Helper()
-	tmpl, err := queue.ParseTemplate([]byte(text), "")
+	tmpl, err := queue.ParseTemplate([]byte(text), testPlatform())
 	if err != nil {
 		e.t.Fatal(err)
 	}

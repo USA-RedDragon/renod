@@ -253,12 +253,17 @@ func TestRunQueuesManualJob(t *testing.T) {
 			t.Error("manually queued Job is not suspended")
 		}
 		found := false
+		env := map[string]string{}
 		for _, container := range job.Spec.Template.Spec.Containers {
 			for _, variable := range container.Env {
+				env[variable.Name] = variable.Value
 				if variable.Name == "RENOVATE_REPOSITORIES" && variable.Value == fixtureRepo {
 					found = true
 				}
 			}
+		}
+		if env["RENOVATE_PLATFORM"] != "github" || env["RENOVATE_ENDPOINT"] != "http://127.0.0.1:1" || job.Spec.ActiveDeadlineSeconds == nil || *job.Spec.ActiveDeadlineSeconds != 3600 {
+			t.Error("manual Job lost platform, endpoint or deadline")
 		}
 		if !found {
 			t.Errorf("no Renovate repository %q in created Job", fixtureRepo)

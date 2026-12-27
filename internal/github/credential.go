@@ -1,0 +1,40 @@
+package github
+
+import (
+	"context"
+	"time"
+
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+)
+
+const tokenLifetime = time.Hour
+
+// Platform gives Renovate the configured API endpoint without normalizing it.
+func Platform(endpoint string) vcs.Platform {
+	return vcs.Platform{Name: "github", Endpoint: endpoint, Deadline: tokenLifetime}
+}
+
+// Acquire issues a repository-scoped credential for one run.
+func (c *Client) Acquire(ctx context.Context, repository string) (vcs.Credential, error) {
+	token, err := c.RepositoryToken(ctx, repository)
+	if err != nil {
+		return vcs.Credential{}, err
+	}
+	return vcs.Credential{Value: token, ExpiresBy: time.Now().Add(tokenLifetime).UTC().Format(time.RFC3339Nano)}, nil
+}
+
+// Release invalidates a stored credential unless it has already expired.
+func (c *Client) Release(ctx context.Context, credential vcs.Credential) error {
+	expires, _ := time.Parse(time.RFC3339Nano, credential.ExpiresBy)
+	if credential.Value == "" || (!expires.IsZero() && !time.Now().Before(expires)) {
+		return nil
+	}
+	return c.RevokeToken(ctx, credential.Value)
+}
+
+// Discard takes responsibility for a credential no longer held by the runner.
+func (c *Client) Discard(ctx context.Context, credential vcs.Credential) {
+	if credential.Value != "" {
+		c.DiscardToken(ctx, credential.Value)
+	}
+}

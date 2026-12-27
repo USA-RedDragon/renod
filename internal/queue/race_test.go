@@ -59,7 +59,7 @@ func (c *interleavingClient) Patch(ctx context.Context, name string, pt types.Pa
 
 func (e *env) manual(repo string, afterList func()) {
 	e.t.Helper()
-	tmpl, err := queue.ParseTemplate([]byte(manifest), "")
+	tmpl, err := queue.ParseTemplate([]byte(manifest), testPlatform())
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestHandoverDuringSettle(t *testing.T) {
 	e.enqueue(recoveryRepo, queue.TriggerManual, queue.Rerun)
 	e.finish(recoveryRepo, batchv1.JobComplete)
 	client := &interleavingClient{e.client, e.client.BatchV1(), e.client.BatchV1().Jobs(namespace), e.reconcile, nil}
-	tmpl, err := queue.ParseTemplate([]byte(manifest), "")
+	tmpl, err := queue.ParseTemplate([]byte(manifest), testPlatform())
 	if err != nil {
 		t.Fatal(err)
 	}

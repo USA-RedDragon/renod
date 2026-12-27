@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -28,10 +29,10 @@ func (q *Queue) readToken(ctx context.Context, job *batchv1.Job) (*corev1.Secret
 }
 
 func (q *Queue) removeToken(ctx context.Context, secret *corev1.Secret, deadline time.Time) error {
-	expires, _ := time.Parse(time.RFC3339Nano, secret.Annotations[annotationExpiry])
-	if token := secret.Data[tokenKey]; len(token) > 0 && (expires.IsZero() || time.Now().Before(expires)) {
+	credential := storedCredential(secret)
+	if credential.Value != "" {
 		revokeCtx, cancel := context.WithDeadline(ctx, deadline)
-		err := q.tokens.RevokeToken(revokeCtx, string(token))
+		err := q.tokens.Release(revokeCtx, credential)
 		cancel()
 		if err != nil {
 			return fmt.Errorf("revoke token of Job %s: %w", secret.Name, err)
@@ -59,7 +60,7 @@ func (q *Queue) replaceToken(ctx context.Context, job *batchv1.Job, secret *core
 	secret.ResourceVersion = previous.ResourceVersion
 	secret.UID = previous.UID
 	if old := string(previous.Data[tokenKey]); old != "" && old != string(secret.Data[tokenKey]) {
-		q.tokens.DiscardToken(ctx, old)
+		q.tokens.Discard(ctx, storedCredential(previous))
 	}
 	return q.secrets.Update(ctx, secret, metav1.UpdateOptions{})
 }
@@ -74,7 +75,11 @@ func (q *Queue) dropJob(ctx context.Context, job *batchv1.Job) error {
 		return fmt.Errorf("delete Job %s: %w", job.Name, err)
 	}
 	if secret != nil && len(secret.Data[tokenKey]) != 0 {
-		q.tokens.DiscardToken(ctx, string(secret.Data[tokenKey]))
+		q.tokens.Discard(ctx, storedCredential(secret))
 	}
 	return nil
+}
+
+func storedCredential(secret *corev1.Secret) vcs.Credential {
+	return vcs.Credential{Value: string(secret.Data[tokenKey]), ExpiresBy: secret.Annotations[annotationExpiry]}
 }

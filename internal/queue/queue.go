@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -48,11 +49,11 @@ const (
 	Rerun Outcome = "rerun after the current run"
 )
 
-// TokenSource creates and revokes the GitHub token of a run.
-type TokenSource interface {
-	RepositoryToken(ctx context.Context, fullName string) (string, error)
-	RevokeToken(ctx context.Context, token string) error
-	DiscardToken(ctx context.Context, token string)
+// Credentials supplies a run credential and manages its lifetime.
+type Credentials interface {
+	Acquire(ctx context.Context, repository string) (vcs.Credential, error)
+	Release(ctx context.Context, credential vcs.Credential) error
+	Discard(ctx context.Context, credential vcs.Credential)
 }
 
 // Queue queues and starts Renovate Jobs.
@@ -60,7 +61,7 @@ type Queue struct {
 	jobs        batchclient.JobInterface
 	secrets     coreclient.SecretInterface
 	template    *Template
-	tokens      TokenSource
+	tokens      Credentials
 	concurrency int
 	metrics     *metrics.Metrics
 	wake        jobChanges
@@ -73,7 +74,7 @@ type Queue struct {
 }
 
 // New returns a queue that keeps its Jobs in the given namespace.
-func New(client kubernetes.Interface, namespace string, template *Template, tokens TokenSource, concurrency int, m *metrics.Metrics) *Queue {
+func New(client kubernetes.Interface, namespace string, template *Template, tokens Credentials, concurrency int, m *metrics.Metrics) *Queue {
 	return &Queue{
 		jobs:        client.BatchV1().Jobs(namespace),
 		secrets:     client.CoreV1().Secrets(namespace),

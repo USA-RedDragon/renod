@@ -1,8 +1,6 @@
 package github_test
 
 import (
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
-
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -20,6 +18,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/github"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 )
 
 func newKey(t *testing.T) (*rsa.PrivateKey, string) {
