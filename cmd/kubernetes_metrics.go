@@ -12,6 +12,8 @@ import (
 	"k8s.io/client-go/util/flowcontrol"
 )
 
+const unknownKubernetesOperation = "other"
+
 func observeKubernetesTransport(cfg *rest.Config, m *metrics.Metrics) {
 	cfg.Wrap(func(next http.RoundTripper) http.RoundTripper {
 		return kubernetesTransport{next: next, requests: m.KubernetesAPIRequests}
@@ -33,7 +35,7 @@ func (t kubernetesTransport) RoundTrip(req *http.Request) (*http.Response, error
 func kubernetesOperation(req *http.Request) (string, string) {
 	_, namespaced, ok := strings.Cut(req.URL.Path, "/namespaces/")
 	if !ok {
-		return "other", "other"
+		return unknownKubernetesOperation, unknownKubernetesOperation
 	}
 	_, path, _ := strings.Cut(namespaced, "/")
 	resource, _, single := strings.Cut(path, "/")
@@ -41,7 +43,7 @@ func kubernetesOperation(req *http.Request) (string, string) {
 	case "jobs", "secrets", "leases":
 		return resource, kubernetesVerb(req, single)
 	default:
-		return "other", "other"
+		return unknownKubernetesOperation, unknownKubernetesOperation
 	}
 }
 
@@ -66,7 +68,7 @@ func kubernetesVerb(req *http.Request, single bool) string {
 	case http.MethodDelete:
 		return "delete"
 	default:
-		return "other"
+		return unknownKubernetesOperation
 	}
 }
 

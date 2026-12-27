@@ -209,7 +209,7 @@ func TestTransientRevocationMetrics(t *testing.T) {
 		reg := prometheus.NewRegistry()
 		check := func(pending, failures float64) {
 			t.Helper()
-			if got := metricSample(t, reg, pendingMetric, nil).GetGauge().GetValue(); got != pending {
+			if got := metricSample(t, reg, pendingMetric, nil).gauge; got != pending {
 				t.Errorf("pending transient token releases = %v, want %v", got, pending)
 			}
 			requireCounter(t, reg, failuresMetric, nil, failures)

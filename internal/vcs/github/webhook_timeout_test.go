@@ -119,9 +119,9 @@ func TestDeliveryDuration(t *testing.T) {
 		if w.Code != http.StatusUnauthorized {
 			t.Errorf("unsigned delivery status %d", w.Code)
 		}
-		got := metricSample(t, reg, webhookDurationMetric, nil).GetHistogram()
-		if got.GetSampleCount() != 2 || got.GetSampleSum() != 2 {
-			t.Errorf("duration count %d, sum %g seconds; want 2, 2", got.GetSampleCount(), got.GetSampleSum())
+		got := metricSample(t, reg, webhookDurationMetric, nil)
+		if got.count != 2 || got.sum != 2 {
+			t.Errorf("duration count %d, sum %g seconds; want 2, 2", got.count, got.sum)
 		}
 	})
 }

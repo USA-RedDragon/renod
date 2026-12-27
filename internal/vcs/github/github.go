@@ -24,7 +24,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 )
 
@@ -108,7 +107,7 @@ type Client struct {
 
 	credentialCooldowns map[string]revocationCooldown
 	cooldownSweepAt     time.Time
-	metrics             *metrics.Metrics
+	metrics             Observer
 }
 
 // New returns a client for the App with the given ID and PEM private key.
@@ -117,7 +116,7 @@ func New(endpoint string, appID int64, privateKey string, client *http.Client) (
 }
 
 // NewWithMetrics returns a client that records GitHub API and revocation metrics.
-func NewWithMetrics(endpoint string, appID int64, privateKey string, client *http.Client, m *metrics.Metrics) (*Client, error) {
+func NewWithMetrics(endpoint string, appID int64, privateKey string, client *http.Client, m Observer) (*Client, error) {
 	key, err := parseKey(privateKey)
 	if err != nil {
 		return nil, err
@@ -143,8 +142,8 @@ func NewWithMetrics(endpoint string, appID int64, privateKey string, client *htt
 		endpoint:         strings.TrimRight(endpoint, "/"),
 		appID:            appID,
 		key:              key,
-		http:             apiClient{Client: &clientCopy, metrics: m, scope: "app"},
-		installationHTTP: apiClient{Client: &installationHTTP, metrics: m, scope: "installation"},
+		http:             apiClient{Client: &clientCopy, metrics: m, app: true},
+		installationHTTP: apiClient{Client: &installationHTTP, metrics: m},
 		botLookup:        make(chan struct{}, 1),
 		mints:            make(chan struct{}, 16),
 		pending:          make(map[vcs.Credential]pendingRelease),

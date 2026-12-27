@@ -11,7 +11,6 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs/github"
 	"github.com/prometheus/client_golang/prometheus"
-	dto "github.com/prometheus/client_model/go"
 )
 
 const (
@@ -25,7 +24,13 @@ const (
 	outcomeTransport  = "transport_error"
 )
 
-func metricSample(t testing.TB, reg *prometheus.Registry, name string, labels map[string]string) *dto.Metric {
+type sampleValue struct {
+	found               bool
+	counter, gauge, sum float64
+	count               uint64
+}
+
+func metricSample(t testing.TB, reg *prometheus.Registry, name string, labels map[string]string) sampleValue {
 	t.Helper()
 	families, err := reg.Gather()
 	if err != nil {
@@ -41,16 +46,22 @@ func metricSample(t testing.TB, reg *prometheus.Registry, name string, labels ma
 				got[pair.GetName()] = pair.GetValue()
 			}
 			if maps.Equal(got, labels) {
-				return sample
+				return sampleValue{
+					found:   true,
+					counter: sample.GetCounter().GetValue(),
+					gauge:   sample.GetGauge().GetValue(),
+					sum:     sample.GetHistogram().GetSampleSum(),
+					count:   sample.GetHistogram().GetSampleCount(),
+				}
 			}
 		}
 	}
-	return nil
+	return sampleValue{}
 }
 
 func requireCounter(t testing.TB, reg *prometheus.Registry, name string, labels map[string]string, want float64) {
 	t.Helper()
-	if got := metricSample(t, reg, name, labels).GetCounter().GetValue(); got != want {
+	if got := metricSample(t, reg, name, labels).counter; got != want {
 		t.Errorf("%s %v = %v, want %v", name, labels, got, want)
 	}
 }
@@ -115,6 +126,7 @@ func TestGitHubQuotaMetrics(t *testing.T) {
 	t.Parallel()
 	const appScope = "app"
 	const installationScope = "installation"
+	app := map[string]string{"scope": appScope}
 	reg := prometheus.NewRegistry()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == revokePath {
@@ -141,14 +153,14 @@ func TestGitHubQuotaMetrics(t *testing.T) {
 	if _, err := c.RepositoryToken(ctx, "example-org/app"); err != nil {
 		t.Fatal(err)
 	}
-	if got := metricSample(t, reg, quotaMetric, map[string]string{"scope": appScope}).GetGauge().GetValue(); got != 42 {
+	if got := metricSample(t, reg, quotaMetric, app).gauge; got != 42 {
 		t.Errorf("app remaining quota = %v, want 42", got)
 	}
 	if err := c.RevokeToken(ctx, "no-header"); err != nil {
 		t.Fatal(err)
 	}
 	installation := map[string]string{"scope": installationScope}
-	if got := metricSample(t, reg, quotaMetric, installation); got != nil {
+	if got := metricSample(t, reg, quotaMetric, installation); got.found {
 		t.Errorf("installation quota reported without a header: %v", got)
 	}
 	for _, token := range []string{"example", "no-header", "invalid-header"} {
@@ -156,8 +168,11 @@ func TestGitHubQuotaMetrics(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := metricSample(t, reg, quotaMetric, installation).GetGauge(); got == nil || got.GetValue() != 0 {
-		t.Errorf("installation remaining quota = %v, want reported zero", got)
+	if got := metricSample(t, reg, quotaMetric, installation); got.found {
+		t.Errorf("independent installation quotas must not be published as one gauge: %v", got)
+	}
+	if got := metricSample(t, reg, quotaMetric, app).gauge; got != 42 {
+		t.Errorf("installation responses overwrote the app quota: %v", got)
 	}
 	requireAPIRequests(t, reg, outcomeSuccess, 6)
 }

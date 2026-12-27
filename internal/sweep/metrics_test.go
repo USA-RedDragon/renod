@@ -22,7 +22,7 @@ func TestSweepDuration(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		reg := prometheus.NewRegistry()
 		l := &lister{repos: []vcs.Repository{{FullName: repoA}}}
-		s := sweep.New(l, filter.New([]string{"example-org/*"}, true), func(_ context.Context, _ string) error {
+		s := sweep.New(l, filter.New([]string{ownerGlob}, true), func(_ context.Context, _ string) error {
 			time.Sleep(4 * time.Second)
 			return errors.New("queue failure")
 		}, metrics.New(reg))

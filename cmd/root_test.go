@@ -203,7 +203,7 @@ func TestStandbyServesWithoutDispatching(t *testing.T) {
 		}
 		_ = resp.Body.Close()
 		if resp.StatusCode == http.StatusOK && elections.Load() > 0 {
-			scrape = scrapeMetrics(t, ctx, addr)
+			scrape = scrapeMetrics(ctx, t, addr)
 			break
 		}
 	}
@@ -236,7 +236,7 @@ func scrapeMetricLine(scrape, metric string) string {
 	return ""
 }
 
-func scrapeMetrics(t *testing.T, ctx context.Context, addr string) string {
+func scrapeMetrics(ctx context.Context, t *testing.T, addr string) string {
 	t.Helper()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/metrics", nil)
 	if err != nil {

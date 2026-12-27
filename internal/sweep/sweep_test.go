@@ -16,7 +16,10 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-const repoA = "example-org/a"
+const (
+	repoA     = "example-org/a"
+	ownerGlob = "example-org/*"
+)
 
 type lister struct {
 	repos []vcs.Repository
@@ -39,7 +42,7 @@ func TestSweepContinuesAfterErrors(t *testing.T) {
 		{FullName: "example-org/c"},
 	}}
 	var got []string
-	s := sweep.New(l, filter.New([]string{"example-org/*"}, true), func(_ context.Context, name string) error {
+	s := sweep.New(l, filter.New([]string{ownerGlob}, true), func(_ context.Context, name string) error {
 		got = append(got, name)
 		if name == repoA {
 			return queueErr
@@ -61,7 +64,7 @@ func TestSweepStopsOnCancellation(t *testing.T) {
 	defer cancel()
 	l := &lister{repos: []vcs.Repository{{FullName: repoA}, {FullName: "example-org/b"}}}
 	var attempted []string
-	s := sweep.New(l, filter.New([]string{"example-org/*"}, true), func(_ context.Context, name string) error {
+	s := sweep.New(l, filter.New([]string{ownerGlob}, true), func(_ context.Context, name string) error {
 		attempted = append(attempted, name)
 		cancel()
 		return nil

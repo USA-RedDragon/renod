@@ -4,16 +4,22 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-
-	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 )
 
 const rateLimitRemaining = "X-RateLimit-Remaining"
 
+// Observer records request outcomes, the App quota and transient credential cleanup.
+type Observer interface {
+	ObserveVCSRequest(provider, outcome string)
+	ObserveGitHubAppQuota(remaining uint64)
+	RecordTransientCredentialReleaseFailure()
+	AddTransientCredentialReleasesPending(delta int)
+}
+
 type apiClient struct {
 	*http.Client
-	metrics *metrics.Metrics
-	scope   string
+	metrics Observer
+	app     bool
 }
 
 func responseRateLimited(resp *http.Response, body string) bool {
@@ -25,9 +31,9 @@ func (c apiClient) observe(resp *http.Response, limited bool) {
 	if c.metrics == nil {
 		return
 	}
-	if resp != nil {
+	if c.app && resp != nil {
 		if remaining, err := strconv.ParseUint(resp.Header.Get(rateLimitRemaining), 10, 64); err == nil {
-			c.metrics.GitHubRateLimitRemaining.WithLabelValues(c.scope).Set(float64(remaining))
+			c.metrics.ObserveGitHubAppQuota(remaining)
 		}
 	}
 	outcome := "client_error"
@@ -41,5 +47,5 @@ func (c apiClient) observe(resp *http.Response, limited bool) {
 	case resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices:
 		outcome = "success"
 	}
-	c.metrics.VCSAPIRequests.WithLabelValues("github", outcome).Inc()
+	c.metrics.ObserveVCSRequest("github", outcome)
 }

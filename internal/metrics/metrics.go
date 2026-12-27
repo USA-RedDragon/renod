@@ -71,7 +71,7 @@ func New(reg prometheus.Registerer) *Metrics {
 		TransientCredentialReleaseFailures: prometheus.NewCounter(counter("transient_credential_release_failures_total", "Failed attempts to release credentials not retained in durable run state.")),
 		TransientCredentialReleasesPending: prometheus.NewGauge(gauge("transient_credential_releases_pending", "Transient credential releases awaiting retry on this replica; may be nonzero on followers.")),
 		VCSAPIRequests:                     prometheus.NewCounterVec(counter("vcs_api_requests_total", "Version control API HTTP attempts by provider and outcome."), []string{"provider", outcomeLabel}),
-		GitHubRateLimitRemaining:           prometheus.NewGaugeVec(gauge("github_rate_limit_remaining", "Requests remaining in the quota last reported by GitHub for each authentication scope."), []string{"scope"}),
+		GitHubRateLimitRemaining:           prometheus.NewGaugeVec(gauge("github_rate_limit_remaining", "Requests remaining in the server GitHub App quota last reported by GitHub."), []string{"scope"}),
 		KubernetesAPIRequests:              prometheus.NewCounterVec(counter("kubernetes_api_requests_total", "Kubernetes API HTTP attempts by resource, verb and outcome."), []string{"resource", "verb", outcomeLabel}),
 		KubernetesClientThrottleDuration:   histogram("kubernetes_client_throttle_duration_seconds", "Time spent in the Kubernetes client-side rate limiter, including immediate and canceled waits.", .001, .01, .05, .2, 1, 5),
 	}
@@ -84,4 +84,24 @@ func New(reg prometheus.Registerer) *Metrics {
 		m.TransientCredentialReleaseFailures, m.TransientCredentialReleasesPending,
 		m.VCSAPIRequests, m.GitHubRateLimitRemaining, m.KubernetesAPIRequests, m.KubernetesClientThrottleDuration)
 	return m
+}
+
+// ObserveVCSRequest records a provider API request outcome.
+func (m *Metrics) ObserveVCSRequest(provider, outcome string) {
+	m.VCSAPIRequests.WithLabelValues(provider, outcome).Inc()
+}
+
+// ObserveGitHubAppQuota records the server's App-authenticated quota, not worker or installation quotas.
+func (m *Metrics) ObserveGitHubAppQuota(remaining uint64) {
+	m.GitHubRateLimitRemaining.WithLabelValues("app").Set(float64(remaining))
+}
+
+// RecordTransientCredentialReleaseFailure counts a failed release of an unused credential.
+func (m *Metrics) RecordTransientCredentialReleaseFailure() {
+	m.TransientCredentialReleaseFailures.Inc()
+}
+
+// AddTransientCredentialReleasesPending records additions and removals from local retry queues.
+func (m *Metrics) AddTransientCredentialReleasesPending(delta int) {
+	m.TransientCredentialReleasesPending.Add(float64(delta))
 }
