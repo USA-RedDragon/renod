@@ -221,18 +221,26 @@ func (q *Queue) dispatch(ctx context.Context, jobs []batchv1.Job) error {
 // Run reconciles once per interval and after each Enqueue until ctx ends.
 // done is called with the result of each pass.
 func (q *Queue) Run(ctx context.Context, interval time.Duration, done func(error)) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
 	for {
+		started := time.Now()
 		err := q.Reconcile(ctx)
 		if ctx.Err() != nil {
 			return
 		}
 		done(err)
+		delay := interval
+		if err != nil {
+			delay = min(delay, startBackoff)
+		}
+		for _, at := range q.retryAt {
+			if at.After(started) {
+				delay = min(delay, time.Until(at))
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-time.After(delay):
 		case <-q.wake:
 		}
 	}
