@@ -1,0 +1,194 @@
+package runner
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/USA-RedDragon/renovate-server/internal/job"
+	"github.com/USA-RedDragon/renovate-server/internal/job/host"
+	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+)
+
+func (r *record) recoverRunning(root *os.Root) (bool, error) {
+	t := r.ticket()
+	lock, err := host.TryLock(root, t.lock())
+	if errors.Is(err, host.ErrBusy) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer lock.Close()
+	proof, err := host.Read(root, t.Dir()+"/confirmed-stopped")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	if strings.TrimSpace(string(proof)) != t.Attempt {
+		slog.Warn("Supervisor lost; run quarantined until operator confirms termination", "job", t.Name, "attempt", t.Attempt)
+		return false, nil
+	}
+	r.End = time.Now().UTC()
+	r.Failed = true
+	r.Revision++
+	return true, nil
+}
+
+type snapshot struct {
+	runs   []job.Run
+	unused []vcs.Credential
+	next   time.Time
+}
+
+func (s *snapshot) wakeAt(at time.Time) {
+	if s.next.IsZero() || at.Before(s.next) {
+		s.next = at
+	}
+}
+
+func (s *snapshot) refresh(root *os.Root, r *record) (bool, error) {
+	switch r.state() {
+	case queue.Waiting:
+		if r.Attempt == "" {
+			return false, nil
+		}
+		credential, err := r.abandon(root)
+		if credential.Value != "" {
+			s.unused = append(s.unused, credential)
+		}
+		return true, err
+	case queue.Running:
+		s.wakeAt(time.Now().Add(15 * time.Second))
+		return r.recoverRunning(root)
+	case queue.Finished:
+		return false, nil
+	}
+	return false, errCorrupt
+}
+
+func (s *snapshot) load(root *os.Root, key string) error {
+	h, err := read(root, key)
+	if err != nil {
+		return err
+	}
+	kept := h[:0]
+	dirty := false
+	for _, r := range h {
+		if r.Settled {
+			expires := r.End.Add(r.Spec.Retention)
+			if !time.Now().Before(expires) {
+				if err := host.Remove(root, r.ticket().Dir()); err != nil {
+					return err
+				}
+				dirty = true
+				continue
+			}
+			s.wakeAt(expires)
+		}
+		changed, err := s.refresh(root, r)
+		if err != nil {
+			return err
+		}
+		dirty = dirty || changed
+		kept = append(kept, r)
+		s.runs = append(s.runs, r.describe())
+	}
+	if dirty {
+		return kept.save(root, key)
+	}
+	return nil
+}
+
+func scan(ctx context.Context, root *os.Root, visit func(string) error) error {
+	files, err := fs.ReadDir(root.FS(), "repos")
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if strings.HasPrefix(file.Name(), ".stage-") {
+			continue
+		}
+		key, ok := strings.CutSuffix(file.Name(), ".json")
+		if !ok || !file.Type().IsRegular() {
+			return errCorrupt
+		}
+		if err := visit(key); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *record) capacity(ctx context.Context, root *os.Root) error {
+	slots := r.Spec.Concurrency
+	return scan(ctx, root, func(key string) error {
+		h, err := read(root, key)
+		if err != nil {
+			return err
+		}
+		for _, active := range h {
+			if active.state() == queue.Running {
+				slots--
+			}
+			if slots <= 0 || key == hash(r.Repository) && (active.state() == queue.Running || active.describe().PendingRerun) {
+				return errors.New("dispatch plan no longer has capacity")
+			}
+		}
+		return nil
+	})
+}
+
+// List is a leader operation. Fence unclaimed launches before computing capacity.
+func (q *Runner) List(ctx context.Context) ([]job.Run, error) {
+	var s snapshot
+	err := q.store.WithLock(ctx, func(root *os.Root) error {
+		return scan(ctx, root, func(key string) error { return s.load(root, key) })
+	})
+	for _, token := range s.unused {
+		q.cleanup.Discard(ctx, token)
+	}
+	if err != nil {
+		return nil, err
+	}
+	select {
+	case <-q.timers:
+	default:
+	}
+	select {
+	case q.timers <- s.next:
+	default:
+	}
+	return s.runs, nil
+}
+
+// Watch joins the filesystem watch and arms only the next expiry or active check.
+func (q *Runner) Watch(ctx context.Context, changed func(job.Change)) {
+	var watchers sync.WaitGroup
+	watchers.Go(func() { q.store.Watch(ctx, func() { changed(job.Immediate) }) })
+	defer watchers.Wait()
+	timer := time.NewTimer(time.Hour)
+	timer.Stop()
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case at := <-q.timers:
+			timer.Stop()
+			if !at.IsZero() {
+				timer.Reset(time.Until(at))
+			}
+		case <-timer.C:
+			changed(job.Immediate)
+		}
+	}
+}
