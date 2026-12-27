@@ -1,4 +1,4 @@
-package webhook_test
+package github_test
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/filter"
 	"github.com/USA-RedDragon/renovate-server/internal/github"
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
-	"github.com/USA-RedDragon/renovate-server/internal/webhook"
+
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -45,7 +45,7 @@ func TestDeliveryBodyDeadline(t *testing.T) {
 			}
 			return 0, os.ErrDeadlineExceeded
 		}))
-		h := webhook.New(secret, filter.New(nil, true), nil, metrics.New(prometheus.NewRegistry()), nil, webhook.Options{})
+		h := newHandler(secret, filter.New(nil, true), nil, metrics.New(prometheus.NewRegistry()), nil, github.Webhook{})
 		h.ServeHTTP(w, r)
 		if w.Code != http.StatusServiceUnavailable {
 			t.Errorf("status %d, want %d for a timed-out body", w.Code, http.StatusServiceUnavailable)
@@ -58,7 +58,7 @@ func TestDeliveryDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const body = `{"action":"added","installation":{"id":23},"repositories_added":[{"id":1,"full_name":"example-org/a"},{"id":2,"full_name":"example-org/b"}]}`
 		var queued []string
-		h := webhook.New(secret, filter.New([]string{ownerGlob}, true), func(ctx context.Context, name string) error {
+		h := newHandler(secret, filter.New([]string{ownerGlob}, true), func(ctx context.Context, name string) error {
 			timer := time.NewTimer(5 * time.Second)
 			defer timer.Stop()
 			select {
@@ -70,7 +70,7 @@ func TestDeliveryDeadline(t *testing.T) {
 			}
 		}, metrics.New(prometheus.NewRegistry()), func(context.Context, int64) ([]github.Repository, error) {
 			return []github.Repository{{ID: 1, FullName: repoA}, {ID: 2, FullName: "example-org/b"}}, nil
-		}, webhook.Options{})
+		}, github.Webhook{})
 		r := signedRequest(t.Context(), "installation_repositories", body)
 		w := httptest.NewRecorder()
 		start := time.Now()

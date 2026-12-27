@@ -1,4 +1,4 @@
-package webhook_test
+package github_test
 
 import (
 	"context"
@@ -15,7 +15,7 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/filter"
 	"github.com/USA-RedDragon/renovate-server/internal/github"
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
-	"github.com/USA-RedDragon/renovate-server/internal/webhook"
+
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
@@ -79,7 +79,7 @@ func TestDeliveryContract(t *testing.T) {
 			defer cancel()
 			m := metrics.New(prometheus.NewRegistry())
 			var attempts []string
-			options := webhook.Options{AppBotID: func(ctx context.Context, _ int64) (int64, error) {
+			options := github.Webhook{AppBotID: func(ctx context.Context, _ int64) (int64, error) {
 				if end, ok := ctx.Deadline(); !ok || time.Until(end) > 4*time.Second {
 					t.Error("unbounded identity lookup")
 				}
@@ -94,7 +94,7 @@ func TestDeliveryContract(t *testing.T) {
 			if tc.fault == "resolver" {
 				options.AppBotID = nil
 			}
-			h := webhook.New(secret, filter.New([]string{ownerGlob}, true), func(_ context.Context, name string) error {
+			h := newHandler(secret, filter.New([]string{ownerGlob}, true), func(_ context.Context, name string) error {
 				attempts = append(attempts, name)
 				if tc.fault == "stop" {
 					cancel()
@@ -158,7 +158,7 @@ func TestBodyFailures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			m := metrics.New(prometheus.NewRegistry())
-			h := webhook.New(secret, filter.New(nil, true), nil, m, nil, webhook.Options{})
+			h := newHandler(secret, filter.New(nil, true), nil, m, nil, github.Webhook{})
 			r := signedRequest(t.Context(), push, "{}")
 			w := httptest.NewRecorder()
 			var writer http.ResponseWriter = w

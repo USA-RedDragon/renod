@@ -25,7 +25,7 @@ func (c *Client) Repositories(ctx context.Context) ([]vcs.Repository, error) {
 	for _, id := range ids {
 		found, err := c.InstallationRepositories(ctx, id)
 		for _, repo := range found {
-			repos = append(repos, repo.Metadata())
+			repos = append(repos, repo.metadata())
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("installation %d: %w", id, err))

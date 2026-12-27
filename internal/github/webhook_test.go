@@ -1,4 +1,4 @@
-package webhook_test
+package github_test
 
 import (
 	"context"
@@ -53,14 +53,14 @@ func deliver(t *testing.T, event, body, signature string, enqueueErr error) (int
 	t.Helper()
 	var queued []string
 	m := metrics.New(prometheus.NewRegistry())
-	h := webhook.New(secret, filter.New([]string{ownerGlob}, true), func(_ context.Context, name string) error {
+	h := newHandler(secret, filter.New([]string{ownerGlob}, true), func(_ context.Context, name string) error {
 		queued = append(queued, name)
 		return enqueueErr
 	}, m, func(context.Context, int64) ([]github.Repository, error) {
 		return []github.Repository{
 			{ID: 1, FullName: repoA}, {ID: 2, FullName: "mallory/b"}, {ID: 3, FullName: "example-org/c"},
 		}, nil
-	}, webhook.Options{AppBotID: func(context.Context, int64) (int64, error) { return appUserID, nil }})
+	}, github.Webhook{AppBotID: func(context.Context, int64) (int64, error) { return appUserID, nil }})
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, webhookPath, strings.NewReader(body))
 	r.Header.Set(eventHeader, event)
 	if signature != "" {
@@ -172,7 +172,7 @@ func TestUnknownEventMetricsCardinality(t *testing.T) {
 	t.Parallel()
 	const body = `{"zen":"example"}`
 	m := metrics.New(prometheus.NewRegistry())
-	h := webhook.New(secret, filter.New(nil, true), nil, m, nil, webhook.Options{})
+	h := newHandler(secret, filter.New(nil, true), nil, m, nil, github.Webhook{})
 	for _, event := range []string{"example_event", "another_example_event"} {
 		r := signedRequest(t.Context(), event, body)
 		w := httptest.NewRecorder()
@@ -198,4 +198,11 @@ func TestErrors(t *testing.T) {
 	if code, _, _ := deliver(t, push, body, sign(secret, body), errors.New("down")); code != http.StatusInternalServerError {
 		t.Errorf("failed enqueue: status %d", code)
 	}
+}
+
+func newHandler(secret string, f *filter.Filter, enqueue webhook.EnqueueFunc, m *metrics.Metrics, list func(context.Context, int64) ([]github.Repository, error), options github.Webhook) *webhook.Handler {
+	options.Secret = secret
+	options.Filter = f
+	options.List = list
+	return webhook.New(&options, enqueue, m)
 }

@@ -1,4 +1,4 @@
-package webhook_test
+package github_test
 
 import (
 	"context"
@@ -70,12 +70,12 @@ func newBotHandler(t *testing.T, offline *atomic.Bool, lookups *atomic.Int32, ig
 	if err != nil {
 		t.Fatal(err)
 	}
-	return webhook.New(secret, filter.New([]string{ownerGlob}, true), func(_ context.Context, name string) error {
+	return newHandler(secret, filter.New([]string{ownerGlob}, true), func(_ context.Context, name string) error {
 		if name != app {
 			t.Errorf("queued %q, want %q", name, app)
 		}
 		return nil
-	}, metrics.New(prometheus.NewRegistry()), client.InstallationRepositories, webhook.Options{AppBotID: client.AppBotID, IgnoreBots: ignoreBots})
+	}, metrics.New(prometheus.NewRegistry()), client.InstallationRepositories, github.Webhook{AppBotID: client.AppBotID, IgnoreBots: ignoreBots})
 }
 
 func expectDelivery(t *testing.T, h *webhook.Handler, event, body string, want int) {

@@ -2,25 +2,18 @@ package webhook
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 )
 
 const (
-	// GitHub caps payloads at 25 MB.
 	maxBody          = 25 << 20
 	normalBody       = 512 << 10
 	largeReadTimeout = 4 * time.Second
-	signaturePrefix  = "sha256="
 )
 
 type bodySlots struct {
@@ -57,19 +50,6 @@ func (s bodySlots) release(buf []byte) {
 	default:
 		<-s.active
 	}
-}
-
-func signature(headers []string) ([sha256.Size]byte, bool) {
-	var got [sha256.Size]byte
-	if len(headers) != 1 {
-		return got, false
-	}
-	text, ok := strings.CutPrefix(headers[0], signaturePrefix)
-	if !ok || len(text) != hex.EncodedLen(len(got)) {
-		return got, false
-	}
-	_, err := hex.Decode(got[:], []byte(text))
-	return got, err == nil
 }
 
 func (h *Handler) rejectSignature(w http.ResponseWriter) {
@@ -116,17 +96,17 @@ func (b *bodyLease) grow(ctx context.Context, w http.ResponseWriter, large bodyS
 	return setDeadline(ctx, w, true)
 }
 
-func (h *Handler) readPayload(ctx context.Context, w http.ResponseWriter, r *http.Request, p *payload) bool {
+func (h *Handler) readPayload(ctx context.Context, w http.ResponseWriter, r *http.Request) (Delivery, string, bool) {
 	if r.ContentLength > maxBody {
 		closeUnread(w, r)
 		http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
-		return false
+		return nil, "", false
 	}
-	got, ok := signature(r.Header.Values("X-Hub-Signature-256"))
+	delivery, ok := h.decoder.Preflight(r.Header)
 	if !ok {
 		closeUnread(w, r)
 		h.rejectSignature(w)
-		return false
+		return nil, "", false
 	}
 	slots := h.normalBodies
 	size := r.ContentLength
@@ -140,26 +120,24 @@ func (h *Handler) readPayload(ctx context.Context, w http.ResponseWriter, r *htt
 	if lease.buf == nil {
 		closeUnread(w, r)
 		http.Error(w, "timed out waiting for the payload", http.StatusServiceUnavailable)
-		return false
+		return nil, "", false
 	}
 	defer lease.release()
 	body, ok := lease.read(ctx, w, r, h.largeBodies)
 	if !ok {
-		return false
+		return nil, "", false
 	}
-	mac := hmac.New(sha256.New, h.secret)
-	mac.Write(body)
-	var digest [sha256.Size]byte
-	if !hmac.Equal(got[:], mac.Sum(digest[:0])) {
+	event, err := delivery.Decode(body)
+	if errors.Is(err, ErrSignature) {
 		h.rejectSignature(w)
-		return false
+		return nil, "", false
 	}
-	if err := json.Unmarshal(body, p); err != nil {
-		h.metrics.Deliveries.WithLabelValues(eventLabel(r.Header.Get("X-GitHub-Event")), resultInvalid).Inc()
-		http.Error(w, "the payload is not JSON", http.StatusBadRequest)
-		return false
+	if err != nil {
+		h.metrics.Deliveries.WithLabelValues(event, resultInvalid).Inc()
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return nil, "", false
 	}
-	return true
+	return delivery, event, true
 }
 
 func setDeadline(ctx context.Context, w http.ResponseWriter, large bool) bool {

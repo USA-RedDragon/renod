@@ -69,7 +69,7 @@ type Repository struct {
 	Fork          bool   `json:"fork"`
 }
 
-func (r Repository) Metadata() vcs.Repository {
+func (r Repository) metadata() vcs.Repository {
 	return vcs.Repository{FullName: r.FullName, Archived: r.Archived, Disabled: r.Disabled, Fork: r.Fork}
 }
 

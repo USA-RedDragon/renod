@@ -168,10 +168,10 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	f := filter.New(cfg.Repositories, cfg.Forks)
-	hook := webhook.New(cfg.GitHub.WebhookSecret, f, enqueueFor(q, queue.TriggerWebhook), m, gh.InstallationRepositories, webhook.Options{
-		AppBotID:   gh.AppBotID,
-		IgnoreBots: cfg.GitHub.IgnoreBots,
-	})
+	hook := webhook.New(&github.Webhook{
+		Secret: cfg.GitHub.WebhookSecret, Filter: f, List: gh.InstallationRepositories,
+		AppBotID: gh.AppBotID, IgnoreBots: cfg.GitHub.IgnoreBots,
+	}, enqueueFor(q, queue.TriggerWebhook), m)
 	srv := server.New(cfg.HTTP.Bind, cfg.HTTP.Port, hook, registry, q.CheckAPI)
 
 	ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)

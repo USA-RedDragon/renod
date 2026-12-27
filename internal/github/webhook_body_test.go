@@ -1,4 +1,4 @@
-package webhook_test
+package github_test
 
 import (
 	"context"
@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/filter"
+	"github.com/USA-RedDragon/renovate-server/internal/github"
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/webhook"
 	"github.com/prometheus/client_golang/prometheus"
@@ -29,7 +30,7 @@ const (
 )
 
 func bodyHandler(m *metrics.Metrics) *webhook.Handler {
-	return webhook.New(secret, filter.New([]string{ownerGlob}, true), func(context.Context, string) error { return nil }, m, nil, webhook.Options{})
+	return webhook.New(&github.Webhook{Secret: secret, Filter: filter.New([]string{ownerGlob}, true)}, func(context.Context, string) error { return nil }, m)
 }
 
 func TestRejectBeforeRead(t *testing.T) {
