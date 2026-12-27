@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -16,7 +15,6 @@ import (
 
 	"github.com/USA-RedDragon/configulator/v2"
 	"github.com/USA-RedDragon/renovate-server/internal/config"
-	"github.com/USA-RedDragon/renovate-server/internal/filter"
 	"github.com/USA-RedDragon/renovate-server/internal/job"
 	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
 	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes/leader"
@@ -24,7 +22,6 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	"github.com/USA-RedDragon/renovate-server/internal/server"
 	"github.com/USA-RedDragon/renovate-server/internal/sweep"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/github"
 	"github.com/USA-RedDragon/renovate-server/internal/webhook"
 	"github.com/lmittmann/tint"
 	"github.com/prometheus/client_golang/prometheus"
@@ -44,7 +41,7 @@ var errNoNamespace = errors.New("kubernetes.namespace is required outside a pod"
 func NewCommand(version, commit string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "renovate-server",
-		Short:   "Run Renovate in Kubernetes Jobs for the repositories of a GitHub App",
+		Short:   "Run Renovate in Kubernetes Jobs for selected repositories",
 		Version: fmt.Sprintf("%s - %s", version, commit),
 		Annotations: map[string]string{
 			"version": version,
@@ -105,8 +102,8 @@ type jobQueue struct {
 	checkAPI func(context.Context) error
 }
 
-func newQueue(cfg *config.Config, tokens *github.Client, m *metrics.Metrics) (*jobQueue, error) {
-	template, err := kubernetes.LoadTemplate(cfg.Jobs.Template, github.Platform(cfg.GitHub.Endpoint))
+func newQueue(ctx context.Context, cfg *config.Config, p *provider, m *metrics.Metrics) (*jobQueue, error) {
+	template, err := kubernetes.LoadTemplate(cfg.Jobs.Template, p.platform)
 	if err != nil {
 		return nil, err
 	}
@@ -122,12 +119,15 @@ func newQueue(cfg *config.Config, tokens *github.Client, m *metrics.Metrics) (*j
 	if err != nil {
 		return nil, err
 	}
-	backend := kubernetes.New(clients.jobs.Jobs(ns), clients.watch.Jobs(ns), clients.secrets.Secrets(ns), clients.cursor.Leases(ns), template, tokens)
-	if tokens != nil {
-		tokens.SetReleaseStore(backend)
+	backend := kubernetes.New(clients.jobs.Jobs(ns), clients.watch.Jobs(ns), clients.secrets.Secrets(ns), clients.cursor.Leases(ns), template, p.issuer)
+	if err := backend.Bind(ctx, p.binding, p.names); err != nil {
+		return nil, err
+	}
+	if p.retries != nil {
+		p.retries.SetReleaseStore(backend)
 	}
 	return &jobQueue{
-		Controller: job.New(backend, tokens, cfg.Jobs.Concurrency, m),
+		Controller: job.NewWithValidation(backend, p.issuer, cfg.Jobs.Concurrency, m, p.valid),
 		lead: func(ctx context.Context, work func(context.Context)) {
 			identity := leader.Identity(os.Getenv("POD_UID"))
 			leader.Run(ctx, clients.leases, ns, identity, m, func(term context.Context) {
@@ -139,9 +139,6 @@ func newQueue(cfg *config.Config, tokens *github.Client, m *metrics.Metrics) (*j
 	}, nil
 }
 
-func newGitHub(cfg *config.Config, m *metrics.Metrics) (*github.Client, error) {
-	return github.NewWithMetrics(cfg.GitHub.Endpoint, cfg.GitHub.AppID, cfg.GitHub.PrivateKey, &http.Client{Timeout: apiTimeout}, m)
-}
 
 func enqueueFor(q *jobQueue, trigger queue.Trigger) func(context.Context, string) error {
 	return func(ctx context.Context, fullName string) error {
@@ -160,44 +157,44 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	m := metrics.New(registry)
-	gh, err := newGitHub(cfg, m)
+	p, err := selectProvider(cmd.Context(), cfg, false)
 	if err != nil {
 		return err
 	}
-	q, err := newQueue(cfg, gh, m)
+	q, err := newQueue(cmd.Context(), cfg, p, m)
 	if err != nil {
 		return err
 	}
-	f := filter.New(cfg.Repositories, cfg.Forks)
-	hook := webhook.New(&github.Webhook{
-		Secret: []byte(cfg.GitHub.WebhookSecret), Filter: f, List: gh.InstallationRepositories,
-		AppBotID: gh.AppBotID, IgnoreBots: cfg.GitHub.IgnoreBots,
-	}, enqueueFor(q, queue.TriggerWebhook), m)
+	hook := webhook.NewWithTimeout(p.decoder, enqueueFor(q, queue.TriggerWebhook), m, p.timeout)
 	srv := server.New(cfg.HTTP.Bind, cfg.HTTP.Port, hook, registry, q.checkAPI)
 
 	ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	var background sync.WaitGroup
-	background.Go(func() { gh.RunLocalRetries(ctx) })
+	if p.retries != nil {
+		background.Go(func() { p.retries.RunLocalRetries(ctx) })
+	}
 	background.Go(func() {
 		q.lead(ctx, func(term context.Context) {
 			var scheduled func(context.Context)
 			if cfg.Schedule.Enabled {
-				sweeper := sweep.New(gh, f, enqueueFor(q, queue.TriggerSchedule), m)
+				sweeper := sweep.New(p.lister, p.filter, enqueueFor(q, queue.TriggerSchedule), m)
 				scheduled = func(ctx context.Context) { sweeper.Run(ctx, cfg.Schedule.Interval) }
 			}
-			runTerm(term, q.Controller, gh, scheduled)
+			runTerm(term, q.Controller, p.retries, scheduled)
 		})
 	})
 	err = srv.Run(ctx, 5*time.Second, 10*time.Second)
 	stop()
 	background.Wait()
-	gh.Drain(context.WithoutCancel(ctx))
+	if p.retries != nil {
+		p.retries.Drain(context.WithoutCancel(ctx))
+	}
 	slog.Info("Stopped")
 	return err
 }
 
-func runTerm(term context.Context, q *job.Controller, gh *github.Client, scheduled func(context.Context)) {
+func runTerm(term context.Context, q *job.Controller, gh retries, scheduled func(context.Context)) {
 	var workers sync.WaitGroup
 	workers.Go(func() { gh.RunRevocations(term) })
 	if scheduled != nil {

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -24,8 +25,12 @@ import (
 	"github.com/USA-RedDragon/configulator/v2"
 	"github.com/USA-RedDragon/renovate-server/cmd"
 	"github.com/USA-RedDragon/renovate-server/internal/config"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs/github"
 	"github.com/spf13/cobra"
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/scheme"
 )
 
@@ -132,9 +137,27 @@ func serverCommand(t *testing.T, endpoint string) (*cobra.Command, net.Listener)
 	return root, listener
 }
 
+func providerSecret(t *testing.T, w http.ResponseWriter, r *http.Request, endpoint string) bool {
+	t.Helper()
+	if r.URL.Path != "/api/v1/namespaces/renovate/secrets/renovate-server-provider" {
+		return false
+	}
+	immutable := true
+	b := vcs.NewBinding(github.Platform(endpoint), "1", true)
+	s := corev1.Secret{TypeMeta: metav1.TypeMeta{Kind: "Secret", APIVersion: "v1"}, ObjectMeta: metav1.ObjectMeta{Name: "renovate-server-provider", Labels: map[string]string{"app.kubernetes.io/managed-by": "renovate-server"}}, Immutable: &immutable, Data: map[string][]byte{"instance": []byte(b.Instance), "principal": []byte(b.Principal)}}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(s); err != nil {
+		t.Error(err)
+	}
+	return true
+}
+
 func TestRootReportsListenFailure(t *testing.T) {
 	t.Parallel()
 	kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if providerSecret(t, w, r, "http://"+r.Host) {
+			return
+		}
 		if r.Method == http.MethodGet && r.URL.Path == leasePath {
 			writeJobResponse(t, w, heldLease)
 			return
@@ -158,6 +181,9 @@ func TestStandbyServesWithoutDispatching(t *testing.T) {
 	t.Parallel()
 	var elections, passes, sweeps atomic.Int32
 	kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if providerSecret(t, w, r, "http://"+r.Host) {
+			return
+		}
 		switch r.URL.Path {
 		case leasePath:
 			elections.Add(1)
@@ -261,6 +287,9 @@ func TestRunQueuesManualJob(t *testing.T) {
 	t.Parallel()
 	created := make(chan *batchv1.Job, 1)
 	kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if providerSecret(t, w, r, "http://127.0.0.1:1") {
+			return
+		}
 		if r.URL.Path == jobsPath {
 			switch r.Method {
 			case http.MethodGet:
@@ -297,6 +326,9 @@ func TestRunQueuesManualJob(t *testing.T) {
 	}
 	select {
 	case job := <-created:
+		if job.Labels["renovate-server/instance"] == "" {
+			t.Error("unbound manual job")
+		}
 		if job.Spec.Suspend == nil || !*job.Spec.Suspend {
 			t.Error("manually queued Job is not suspended")
 		}

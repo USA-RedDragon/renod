@@ -19,7 +19,11 @@ func newRunCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			q, err := newQueue(cfg, nil, metrics.New(prometheus.NewRegistry()))
+			p, err := selectProvider(cmd.Context(), cfg, true)
+			if err != nil {
+				return err
+			}
+			q, err := newQueue(cmd.Context(), cfg, p, metrics.New(prometheus.NewRegistry()))
 			if err != nil {
 				return err
 			}

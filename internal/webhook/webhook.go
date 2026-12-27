@@ -27,6 +27,7 @@ type EnqueueFunc func(ctx context.Context, fullName string) error
 
 // Handler is the webhook endpoint.
 type Handler struct {
+	timeout                   time.Duration
 	normalBodies, largeBodies bodySlots
 	decoder                   vcs.Decoder
 	enqueue                   EnqueueFunc
@@ -38,7 +39,16 @@ type Handler struct {
 
 // New returns a handler for the given delivery format.
 func New(decoder vcs.Decoder, enqueue EnqueueFunc, m *metrics.Metrics) *Handler {
+	return NewWithTimeout(decoder, enqueue, m, deliveryTimeout)
+}
+
+// NewWithTimeout caps the entire delivery, including body admission and queueing.
+func NewWithTimeout(decoder vcs.Decoder, enqueue EnqueueFunc, m *metrics.Metrics, timeout time.Duration) *Handler {
+	if timeout <= 0 {
+		timeout = deliveryTimeout
+	}
 	return &Handler{
+		timeout:        timeout,
 		normalBodies:   newBodySlots(8),
 		largeBodies:    newBodySlots(1),
 		decoder:        decoder,
@@ -53,7 +63,7 @@ func New(decoder vcs.Decoder, enqueue EnqueueFunc, m *metrics.Metrics) *Handler 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	defer func() { h.metrics.WebhookDuration.Observe(time.Since(start).Seconds()) }()
-	ctx, cancel := context.WithTimeout(r.Context(), deliveryTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), h.timeout)
 	defer cancel()
 	delivery, event, ok := h.readPayload(ctx, w, r)
 	if !ok {
