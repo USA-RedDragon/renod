@@ -4,6 +4,7 @@ package runner_test
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"os"
 	"path/filepath"
@@ -164,6 +165,24 @@ func TestStalePlanCannotExceedLimit(t *testing.T) {
 		t.Fatalf("late dispatch: %v, %d claims %d discarded", err, claims, i.discarded)
 	}
 }
+
+func TestInterruptedPublication(t *testing.T) {
+	t.Parallel()
+	dir := stateDir(t)
+	store := open(t, dir)
+	stage := filepath.Join(dir, "repos", ".stage-"+rand.Text())
+	if err := os.WriteFile(stage, []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := runner.New(store, runner.Spec{}, nil, nil)
+	if runs, err := r.List(t.Context()); err != nil || len(runs) != 0 {
+		t.Fatalf("interrupted publication: %v", err)
+	}
+	if _, err := os.Stat(stage); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("leaked interrupted publication")
+	}
+}
+
 func stateDir(t *testing.T) string {
 	t.Helper()
 	base, err := filepath.EvalSymlinks(t.TempDir())

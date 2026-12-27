@@ -117,7 +117,10 @@ func scan(ctx context.Context, root *os.Root, visit func(string) error) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if strings.HasPrefix(file.Name(), ".stage-") {
+		if id, staged := strings.CutPrefix(file.Name(), ".stage-"); staged && validID(id) && file.Type().IsRegular() {
+			if err := host.Remove(root, "repos/"+file.Name()); err != nil {
+				return err
+			}
 			continue
 		}
 		key, ok := strings.CutSuffix(file.Name(), ".json")
