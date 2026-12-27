@@ -27,6 +27,13 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 )
 
+var (
+	_ vcs.Decoder           = (*Webhook)(nil)
+	_ vcs.Lister            = (*Client)(nil)
+	_ vcs.Credentials       = (*Client)(nil)
+	_ vcs.CredentialCleanup = (*Client)(nil)
+)
+
 const (
 	maxErrorBody = 1 << 10
 	// GitHub rejects a JWT that lasts longer than ten minutes. The issue time

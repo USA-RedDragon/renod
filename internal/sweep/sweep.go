@@ -13,22 +13,16 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 )
 
-// Lister lists the repositories accessible to the provider. It may return some
-// repositories together with an error.
-type Lister interface {
-	Repositories(ctx context.Context) ([]vcs.Repository, error)
-}
-
 // Sweeper queues a run for every selected repository.
 type Sweeper struct {
-	lister  Lister
+	lister  vcs.Lister
 	filter  *filter.Filter
 	enqueue func(ctx context.Context, fullName string) error
 	metrics *metrics.Metrics
 }
 
 // New returns a sweeper that passes each selected repository to enqueue.
-func New(lister Lister, f *filter.Filter, enqueue func(ctx context.Context, fullName string) error, m *metrics.Metrics) *Sweeper {
+func New(lister vcs.Lister, f *filter.Filter, enqueue func(ctx context.Context, fullName string) error, m *metrics.Metrics) *Sweeper {
 	return &Sweeper{lister: lister, filter: f, enqueue: enqueue, metrics: m}
 }
 

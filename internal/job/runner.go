@@ -43,11 +43,6 @@ type Runner interface {
 	Watch(ctx context.Context, changed func())
 }
 
-// Credentials supplies an opaque credential for one run.
-type Credentials interface {
-	Acquire(ctx context.Context, repository string) (vcs.Credential, error)
-}
-
 // ErrStartUnknown stops further starts in this pass to preserve the limit.
 var ErrStartUnknown = errors.New("job start could not be confirmed")
 

@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/filter"
-	"github.com/USA-RedDragon/renovate-server/internal/webhook"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 )
 
 const (
@@ -88,7 +88,7 @@ type delivery struct {
 }
 
 // Preflight rejects malformed signature headers before the body is read.
-func (h *Webhook) Preflight(headers http.Header) (webhook.Delivery, bool) {
+func (h *Webhook) Preflight(headers http.Header) (vcs.Delivery, bool) {
 	got, ok := signature(headers.Values("X-Hub-Signature-256"))
 	if !ok {
 		return nil, false
@@ -101,10 +101,10 @@ func (d *delivery) Decode(body []byte) (string, error) {
 	mac.Write(body)
 	var digest [sha256.Size]byte
 	if !hmac.Equal(d.signature[:], mac.Sum(digest[:0])) {
-		return "", webhook.ErrSignature
+		return "", vcs.ErrSignature
 	}
 	if err := json.Unmarshal(body, &d.payload); err != nil {
-		return d.event, webhook.InvalidError("the payload is not JSON")
+		return d.event, vcs.InvalidError("the payload is not JSON")
 	}
 	return d.event, nil
 }
@@ -175,12 +175,12 @@ func (d *delivery) Repositories(ctx context.Context) ([]string, error) {
 	repos := targets(event, p)
 	if (event == eventInstall && p.Action == actionCreated) || (event == eventRepoAccess && len(repos) > 0) {
 		if p.Installation.ID <= 0 {
-			return nil, webhook.InvalidError("missing installation ID")
+			return nil, vcs.InvalidError("missing installation ID")
 		}
 		current, err := h.installedTargets(ctx, p.Installation.ID, repos)
 		if err != nil {
 			slog.Error("Failed to load installation repositories", "installation", p.Installation.ID, "error", err)
-			return nil, webhook.UpstreamError("failed to load installation repositories")
+			return nil, vcs.UpstreamError("failed to load installation repositories")
 		}
 		repos = current
 	}
@@ -188,7 +188,7 @@ func (d *delivery) Repositories(ctx context.Context) ([]string, error) {
 		allowed, err := h.editAllowed(ctx, event, p)
 		if err != nil {
 			slog.WarnContext(ctx, "Cannot classify webhook edit without the GitHub App bot ID", "event", event, "installation", p.Installation.ID, "error", err)
-			return nil, webhook.UnavailableError("GitHub App bot identity unavailable")
+			return nil, vcs.UnavailableError("GitHub App bot identity unavailable")
 		}
 		if !allowed {
 			return nil, nil

@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"os"
 	"time"
+
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 )
 
 const (
@@ -96,7 +98,7 @@ func (b *bodyLease) grow(ctx context.Context, w http.ResponseWriter, large bodyS
 	return setDeadline(ctx, w, true)
 }
 
-func (h *Handler) readPayload(ctx context.Context, w http.ResponseWriter, r *http.Request) (Delivery, string, bool) {
+func (h *Handler) readPayload(ctx context.Context, w http.ResponseWriter, r *http.Request) (vcs.Delivery, string, bool) {
 	if r.ContentLength > maxBody {
 		closeUnread(w, r)
 		http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
@@ -128,7 +130,7 @@ func (h *Handler) readPayload(ctx context.Context, w http.ResponseWriter, r *htt
 		return nil, "", false
 	}
 	event, err := delivery.Decode(body)
-	if errors.Is(err, ErrSignature) {
+	if errors.Is(err, vcs.ErrSignature) {
 		h.rejectSignature(w)
 		return nil, "", false
 	}

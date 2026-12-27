@@ -19,23 +19,17 @@ import (
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 )
 
-// CredentialCleanup returns unused and finished credentials to their issuer.
-type CredentialCleanup interface {
-	Release(ctx context.Context, credential vcs.Credential) error
-	Discard(ctx context.Context, credential vcs.Credential)
-}
-
 // Runner stores waiting runs as suspended Jobs and starts them in place.
 type Runner struct {
 	jobs     batchclient.JobInterface
 	watch    batchclient.JobInterface
 	secrets  coreclient.SecretInterface
 	template *Template
-	cleanup  CredentialCleanup
+	cleanup  vcs.CredentialCleanup
 }
 
 // New uses a separate, long-lived client for the watch.
-func New(client kubernetes.Interface, namespace string, watch batchclient.JobInterface, template *Template, cleanup CredentialCleanup) *Runner {
+func New(client kubernetes.Interface, namespace string, watch batchclient.JobInterface, template *Template, cleanup vcs.CredentialCleanup) *Runner {
 	return &Runner{jobs: client.BatchV1().Jobs(namespace), watch: watch, secrets: client.CoreV1().Secrets(namespace), template: template, cleanup: cleanup}
 }
 

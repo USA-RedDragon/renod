@@ -10,6 +10,7 @@ import (
 
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 )
 
 // ErrInvalidRepository is returned for a name that is not owner/name.
@@ -18,7 +19,7 @@ var ErrInvalidRepository = errors.New("invalid repository name")
 // Controller serializes requests and reconciles the runner's durable state.
 type Controller struct {
 	runner      Runner
-	credentials Credentials
+	credentials vcs.Credentials
 	concurrency int
 	metrics     *metrics.Metrics
 	wake        chan struct{}
@@ -27,7 +28,7 @@ type Controller struct {
 }
 
 // New returns a controller. Enqueue alone needs no credentials.
-func New(runner Runner, credentials Credentials, concurrency int, m *metrics.Metrics) *Controller {
+func New(runner Runner, credentials vcs.Credentials, concurrency int, m *metrics.Metrics) *Controller {
 	return &Controller{runner: runner, credentials: credentials, concurrency: concurrency, metrics: m,
 		wake: make(chan struct{}, 1), mu: make(chan struct{}, 1), retryAt: map[string]time.Time{}}
 }
