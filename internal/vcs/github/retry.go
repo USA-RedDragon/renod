@@ -3,6 +3,7 @@ package github
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -145,7 +146,7 @@ func (c *Client) mergePending(shared []vcs.Credential) []vcs.Credential {
 }
 
 type retryResult struct {
-	attempted, released bool
+	attempted, considered, released bool
 }
 
 func (c *Client) attemptRevocations(ctx context.Context, entries []vcs.Credential, workers int) ([]vcs.Credential, int) {
@@ -161,7 +162,9 @@ func (c *Client) attemptRevocations(ctx context.Context, entries []vcs.Credentia
 					return
 				}
 				err := c.Release(ctx, entries[i])
-				results[i] = retryResult{attempted: !isRevocationPaused(err), released: err == nil}
+				var pause *revocationPauseError
+				paused := errors.As(err, &pause)
+				results[i] = retryResult{attempted: !paused, considered: !paused || !pause.shared, released: err == nil}
 			}
 		})
 	}
@@ -174,7 +177,7 @@ func (c *Client) attemptRevocations(ctx context.Context, entries []vcs.Credentia
 		if result.released {
 			remove = append(remove, entries[i])
 		}
-		if result.attempted && progress == i {
+		if result.considered && progress == i {
 			progress++
 		}
 		if state, local := c.pending[entries[i]]; result.attempted && ctx.Err() == nil && local && state.deferred {

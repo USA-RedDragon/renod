@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,8 +11,9 @@ import (
 )
 
 const (
-	revocationPath = "/installation/token"
-	revokeTimeout  = 2 * time.Second
+	revocationPath     = "/installation/token"
+	revokeTimeout      = 2 * time.Second
+	maxRevocationPause = 5 * time.Minute
 )
 
 // RevokeToken invalidates an installation token. An expired or revoked token is already unusable.
@@ -24,7 +24,7 @@ func (c *Client) RevokeToken(ctx context.Context, token string) error {
 }
 
 func (c *Client) revoke(ctx context.Context, token string) error {
-	if err := c.revocationPaused(); err != nil {
+	if err := c.revocationPaused(token); err != nil {
 		return err
 	}
 	req, err := newRequest(ctx, http.MethodDelete, c.endpoint+revocationPath, token, nil)
@@ -42,68 +42,111 @@ func (c *Client) revoke(ctx context.Context, token string) error {
 	if resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusUnauthorized {
 		return nil
 	}
-	status := &StatusError{Method: http.MethodDelete, Path: revocationPath, Status: resp.StatusCode, limited: revocationLimited(resp)}
-	if status.limited {
-		c.pauseRevocation(status.Status, revocationResume(resp.Header, time.Now()))
-	}
-	return status
+	return &StatusError{Method: http.MethodDelete, Path: revocationPath, Status: resp.StatusCode, limited: c.pauseRevocation(token, resp)}
 }
 
-func revocationLimited(resp *http.Response) bool {
-	if resp.StatusCode == http.StatusTooManyRequests {
-		return true
-	}
-	if resp.StatusCode != http.StatusForbidden {
+func (c *Client) pauseRevocation(token string, resp *http.Response) bool {
+	if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusTooManyRequests {
 		return false
 	}
-	if resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0" {
-		return true
+	primary := resp.Header.Get("X-RateLimit-Remaining") == "0"
+	after := resp.Header.Get("Retry-After")
+	// A Retry-After alone does not make a known primary limit global.
+	secondary := !primary && after != ""
+	if !secondary {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+		secondary = strings.Contains(strings.ToLower(string(body)), "secondary rate limit")
 	}
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
-	return strings.Contains(strings.ToLower(string(body)), "secondary rate limit")
-}
-
-func revocationResume(header http.Header, now time.Time) time.Time {
-	var resume time.Time
-	after := header.Get("Retry-After")
-	if seconds, err := strconv.ParseInt(after, 10, 64); err == nil && seconds > 0 && seconds <= math.MaxInt64/int64(time.Second) {
-		resume = now.Add(time.Duration(seconds) * time.Second)
-	} else if date, err := http.ParseTime(after); err == nil {
-		resume = date
+	if !primary && !secondary && resp.StatusCode != http.StatusTooManyRequests {
+		return false
 	}
-	if header.Get("X-RateLimit-Remaining") == "0" {
-		if reset, err := strconv.ParseInt(header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
-			if date := time.Unix(reset, 0); date.After(resume) {
-				resume = date
-			}
-		}
-	}
-	if resume.After(now) {
-		return resume
-	}
-	return now.Add(time.Minute)
-}
-
-func (c *Client) pauseRevocation(code int, until time.Time) {
+	now := time.Now()
 	c.revokeMu.Lock()
 	defer c.revokeMu.Unlock()
-	if until.After(c.cooldownUntil) {
-		c.cooldownUntil = until
-		c.cooldownStatus = code
+	if primary || !secondary {
+		reset := time.Time{}
+		if primary {
+			if seconds, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil && seconds > now.Unix() {
+				reset = time.Unix(min(seconds, now.Add(maxRevocationPause).Unix()), 0)
+			}
+		}
+		resume := retryAfter(after, now)
+		if reset.After(resume) {
+			resume = reset
+		}
+		c.pauseCredential(token, revocationCooldown{until: boundedPause(resume, now), status: resp.StatusCode}, now)
+	}
+	if secondary {
+		until := boundedPause(retryAfter(after, now), now)
+		if until.After(c.sharedCooldown.until) {
+			c.sharedCooldown = revocationCooldown{until: until, status: resp.StatusCode}
+		}
+	}
+	return true
+}
+
+func retryAfter(header string, now time.Time) time.Time {
+	if seconds, err := strconv.ParseInt(header, 10, 64); err == nil && seconds > 0 {
+		return now.Add(time.Duration(min(seconds, int64(maxRevocationPause/time.Second))) * time.Second)
+	}
+	date, _ := http.ParseTime(header)
+	return date
+}
+
+func boundedPause(until, now time.Time) time.Time {
+	if !until.After(now) {
+		return now.Add(time.Minute)
+	}
+	return now.Add(min(until.Sub(now), maxRevocationPause))
+}
+
+type revocationCooldown struct {
+	until  time.Time
+	status int
+}
+
+func (c *Client) pauseCredential(token string, pause revocationCooldown, now time.Time) {
+	if !now.Before(c.cooldownSweepAt) {
+		for value, cooldown := range c.credentialCooldowns {
+			if !now.Before(cooldown.until) {
+				delete(c.credentialCooldowns, value)
+			}
+		}
+		c.cooldownSweepAt = now.Add(maxRevocationPause)
+	}
+	if c.credentialCooldowns == nil {
+		c.credentialCooldowns = make(map[string]revocationCooldown)
+	}
+	if pause.until.After(c.credentialCooldowns[token].until) {
+		c.credentialCooldowns[token] = pause
 	}
 }
 
-type revocationPauseError struct{ *StatusError }
+type revocationPauseError struct {
+	*StatusError
+	shared bool
+}
 
 func (e *revocationPauseError) Unwrap() error { return e.StatusError }
 
-func (c *Client) revocationPaused() error {
+func (c *Client) revocationPaused(token string) error {
+	now := time.Now()
 	c.revokeMu.Lock()
 	defer c.revokeMu.Unlock()
-	if !time.Now().Before(c.cooldownUntil) {
-		return nil
+	shared := now.Before(c.sharedCooldown.until)
+	code := c.sharedCooldown.status
+	if !shared {
+		pause, ok := c.credentialCooldowns[token]
+		if !ok {
+			return nil
+		}
+		if !now.Before(pause.until) {
+			delete(c.credentialCooldowns, token)
+			return nil
+		}
+		code = pause.status
 	}
-	return &revocationPauseError{&StatusError{Method: http.MethodDelete, Path: revocationPath, Status: c.cooldownStatus, limited: true}}
+	return &revocationPauseError{StatusError: &StatusError{Method: http.MethodDelete, Path: revocationPath, Status: code, limited: true}, shared: shared}
 }
 
 func isRevocationPaused(err error) bool {

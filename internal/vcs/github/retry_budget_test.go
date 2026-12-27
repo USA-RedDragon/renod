@@ -199,14 +199,17 @@ func TestDrainInterruptsLeaderRetry(t *testing.T) {
 
 func TestRevocationCooldown(t *testing.T) {
 	t.Parallel()
+	const primaryReset = "reset"
 	for _, tc := range []struct {
 		name string
 		code int
 		wait time.Duration
 	}{
 		{name: "retry-after", code: http.StatusTooManyRequests, wait: 30 * time.Second},
-		{name: "reset", code: http.StatusForbidden, wait: 45 * time.Second},
+		{name: primaryReset, code: http.StatusForbidden, wait: 45 * time.Second},
 		{name: "secondary", code: http.StatusForbidden, wait: time.Minute},
+		{name: "huge-retry-after", code: http.StatusTooManyRequests, wait: 5 * time.Minute},
+		{name: "invalid-retry-after", code: http.StatusTooManyRequests, wait: time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -224,7 +227,11 @@ func TestRevocationCooldown(t *testing.T) {
 						w.Header().Set("Retry-After", "30")
 						w.Header().Set("X-RateLimit-Remaining", "200")
 						w.Header().Set("X-RateLimit-Reset", fmt.Sprint(time.Now().Add(time.Hour).Unix()))
-					case "reset":
+					case "huge-retry-after":
+						w.Header().Set("Retry-After", "86400000")
+					case "invalid-retry-after":
+						w.Header().Set("Retry-After", "unavailable")
+					case primaryReset:
 						w.Header().Set("X-RateLimit-Remaining", "0")
 						w.Header().Set("X-RateLimit-Reset", fmt.Sprint(time.Now().Add(tc.wait).Unix()))
 					}
@@ -237,8 +244,12 @@ func TestRevocationCooldown(t *testing.T) {
 				c.SetReleaseStore(store)
 				c.RetryRevocations(t.Context())
 				time.Sleep(tc.wait - time.Millisecond)
+				paused := examples[1]
+				if tc.name == primaryReset {
+					paused = examples[0]
+				}
 				var status *github.StatusError
-				if err := c.Release(t.Context(), examples[1]); !errors.As(err, &status) || status.Status != tc.code {
+				if err := c.Release(t.Context(), paused); !errors.As(err, &status) || status.Status != tc.code {
 					t.Error("paused direct release did not return the rate-limit failure")
 				}
 				c.RetryRevocations(t.Context())

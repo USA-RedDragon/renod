@@ -103,8 +103,10 @@ type Client struct {
 	batch          chan struct{}
 	writing        bool
 	blocked        bool
-	cooldownUntil  time.Time
-	cooldownStatus int
+	sharedCooldown revocationCooldown
+
+	credentialCooldowns map[string]revocationCooldown
+	cooldownSweepAt     time.Time
 }
 
 // New returns a client for the App with the given ID and PEM private key.
