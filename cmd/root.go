@@ -54,6 +54,7 @@ func NewCommand(version, commit string) *cobra.Command {
 		SilenceUsage:      true,
 		DisableAutoGenTag: true,
 	}
+	cmd.AddCommand(newRunCommand())
 	return cmd
 }
 
