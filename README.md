@@ -4,6 +4,82 @@
 
 Runs the [Renovate](https://github.com/renovatebot/renovate) CLI in Kubernetes Jobs for the repositories of a GitHub App, on a timer and when GitHub sends a webhook.
 
+## How it works
+
+Each run is a Job made from a manifest you supply. A waiting run is a suspended Job, so the Kubernetes API holds the whole queue and there is no database. A restart loses nothing.
+
+- A repository has at most one waiting Job and one running Job. A webhook or manual request that arrives during a run queues another run after it.
+- Webhook and manual runs start before scheduled ones. Otherwise the oldest starts first.
+- When a Job starts, it gets a GitHub token that can access only its own repository. The token is kept in a Secret that is deleted when the Job finishes.
+
+Run one replica, with the `Recreate` strategy.
+
+## Webhooks
+
+Point the GitHub App at `POST /webhook` and set `github.webhook-secret` to its webhook secret. A delivery without a valid `X-Hub-Signature-256` gets a 401. These events queue a run:
+
+| Event | When |
+| --- | --- |
+| `push` | To the default branch |
+| `issues` | A person edits the text of an issue that a bot opened, such as a checkbox in the Dependency Dashboard |
+| `pull_request` | A person closes a pull request of a `renovate/` branch, or edits its text |
+| `installation` | The App is installed |
+| `installation_repositories` | Repositories are added to the App |
+
+Edits by bots are ignored, because Renovate edits its own issues and pull requests during a run.
+
+## Job template
+
+`jobs.template` is the path of a Job manifest with a container named `renovate`. [job.example.yaml](job.example.yaml) is a starting point. It reads Renovate's own configuration from a ConfigMap named `renovate-config`.
+
+The server sets the name, `suspend` and these variables of the `renovate` container:
+
+- `RENOVATE_PLATFORM`
+- `RENOVATE_ENDPOINT`
+- `RENOVATE_REPOSITORIES`
+- `RENOVATE_TOKEN`
+
+If the manifest leaves them out, `backoffLimit` is 0, `activeDeadlineSeconds` is 3600, `ttlSecondsAfterFinished` is 86400, `restartPolicy` is `Never` and the service account token is not mounted. GitHub tokens expire after an hour, so a longer deadline does not help.
+
+## Permissions
+
+The service account of the server needs this Role in its own namespace:
+
+<!-- docgen:code file=role.example.yaml -->
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: renovate-server
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, get, list, patch, delete]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create, update, delete]
+```
+<!-- /docgen:code -->
+
+## Manual runs
+
+```sh
+renovate-server run example-org/app
+```
+
+This queues a run, and the server starts it. It reads the same configuration as the server, so run it in the server's container.
+
+## Endpoints
+
+| Path | Use |
+| --- | --- |
+| `POST /webhook` | GitHub webhook deliveries |
+| `GET /healthz` | Liveness |
+| `GET /readyz` | Readiness. Succeeds after the first complete pass over the queue |
+| `GET /metrics` | Prometheus metrics |
+
+Only `/webhook` has to be reachable from GitHub.
+
 ## Configuration
 
 Configuration is read from `config.yaml` in the working directory (or the file passed with `--config`), environment variables, and command-line flags. Copy [config.example.yaml](config.example.yaml) to `config.yaml` to get started.
