@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/cmd"
+	"github.com/USA-RedDragon/renovate-server/internal/metrics"
+	"github.com/prometheus/client_golang/prometheus"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/flowcontrol"
 )
@@ -13,7 +15,7 @@ import (
 func TestJobClientRate(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		jobs, _, _, _, _, err := cmd.KubernetesLimiters(&rest.Config{Host: "https://example.org"})
+		jobs, _, _, _, _, err := cmd.KubernetesLimiters(&rest.Config{Host: "https://example.org"}, metrics.New(prometheus.NewRegistry()))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -32,7 +34,7 @@ func TestLeaseClientIndependentOfJobTraffic(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		cfg := &rest.Config{Host: "https://example.org", QPS: 12, Burst: 10, RateLimiter: flowcontrol.NewTokenBucketRateLimiter(12, 10)}
-		jobs, watch, secrets, leases, cursor, err := cmd.KubernetesLimiters(cfg)
+		jobs, watch, secrets, leases, cursor, err := cmd.KubernetesLimiters(cfg, metrics.New(prometheus.NewRegistry()))
 		if err != nil {
 			t.Fatal(err)
 		}

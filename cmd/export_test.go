@@ -4,13 +4,14 @@ import (
 	"context"
 
 	"github.com/USA-RedDragon/renovate-server/internal/job"
+	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs/github"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/flowcontrol"
 )
 
-func KubernetesLimiters(config *rest.Config) (jobs, watch, secrets, leases, cursor flowcontrol.RateLimiter, err error) {
-	clients, err := newKubernetesClients(config)
+func KubernetesLimiters(config *rest.Config, m *metrics.Metrics) (jobs, watch, secrets, leases, cursor flowcontrol.RateLimiter, err error) {
+	clients, err := newKubernetesClients(config, m)
 	if err != nil {
 		return nil, nil, nil, nil, nil, err
 	}

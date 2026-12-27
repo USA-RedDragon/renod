@@ -118,7 +118,7 @@ func newQueue(cfg *config.Config, tokens *github.Client, m *metrics.Metrics) (*j
 	if err != nil {
 		return nil, fmt.Errorf("failed to configure the Kubernetes client: %w", err)
 	}
-	clients, err := newKubernetesClients(restConfig)
+	clients, err := newKubernetesClients(restConfig, m)
 	if err != nil {
 		return nil, err
 	}

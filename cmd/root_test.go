@@ -187,6 +187,7 @@ func TestStandbyServesWithoutDispatching(t *testing.T) {
 	go func() { done <- root.ExecuteContext(ctx) }()
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
+	var scrape string
 	for range ticker.C {
 		if ctx.Err() != nil {
 			t.Error("standby did not become ready and join election")
@@ -202,6 +203,7 @@ func TestStandbyServesWithoutDispatching(t *testing.T) {
 		}
 		_ = resp.Body.Close()
 		if resp.StatusCode == http.StatusOK && elections.Load() > 0 {
+			scrape = scrapeMetrics(t, ctx, addr)
 			break
 		}
 	}
@@ -212,6 +214,47 @@ func TestStandbyServesWithoutDispatching(t *testing.T) {
 	if passes.Load() != 0 || sweeps.Load() != 0 {
 		t.Errorf("standby ran %d passes and %d sweeps", passes.Load(), sweeps.Load())
 	}
+	want := map[string]float64{
+		`renovate_server_kubernetes_api_requests_total{outcome="success",resource="jobs",verb="list"}`:  1,
+		`renovate_server_kubernetes_api_requests_total{outcome="success",resource="leases",verb="get"}`: 1,
+		`renovate_server_kubernetes_client_throttle_duration_seconds_count`:                             2,
+	}
+	for metric, minimum := range want {
+		var count float64
+		if _, err := fmt.Sscanf(scrapeMetricLine(scrape, metric), "%f", &count); err != nil || count < minimum {
+			t.Errorf("scrape metric %s = %g, want at least %g observations", metric, count, minimum)
+		}
+	}
+}
+
+func scrapeMetricLine(scrape, metric string) string {
+	for line := range strings.SplitSeq(scrape, "\n") {
+		if value, found := strings.CutPrefix(line, metric+" "); found {
+			return value
+		}
+	}
+	return ""
+}
+
+func scrapeMetrics(t *testing.T, ctx context.Context, addr string) string {
+	t.Helper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/metrics", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("scrape HTTP status = %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }
 
 func TestRunQueuesManualJob(t *testing.T) {
