@@ -159,3 +159,37 @@ func TestForeignJobWithDamage(t *testing.T) {
 		})
 	}
 }
+
+func TestDamagedRunBlocksSuccessor(t *testing.T) {
+	t.Parallel()
+	for field, change := range map[string]func(*batchv1.Job){
+		"env":        func(j *batchv1.Job) { j.Spec.Template.Spec.Containers[0].Env = nil },
+		"annotation": func(j *batchv1.Job) { delete(j.Annotations, repoAnnotation) },
+	} {
+		t.Run(field, func(t *testing.T) {
+			t.Parallel()
+			e := boundEnv(t)
+			e.queue = job.New(e.runner, e.tokens, 2, e.metrics)
+			e.reconcile()
+			name := e.damage(change)
+			e.enqueue(damagedRepo, queue.TriggerManual, queue.Queued)
+			e.reconcile()
+			if len(e.tokens.minted) != 1 {
+				t.Fatal("successor started beside damaged run")
+			}
+			jobs := e.client.BatchV1().Jobs(namespace)
+			j, err := jobs.Get(t.Context(), name, metav1.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			j.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
+			if _, err = jobs.UpdateStatus(t.Context(), j, metav1.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			e.reconcile()
+			if e.running(damagedRepo) != 1 || len(e.tokens.minted) != 2 || len(e.tokens.revoked) != 0 {
+				t.Fatal("successor did not start cleanly after damaged run ended")
+			}
+		})
+	}
+}
