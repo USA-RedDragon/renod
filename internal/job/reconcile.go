@@ -37,28 +37,17 @@ func (q *Controller) start(ctx context.Context, run Run) error {
 	return err
 }
 
-func (q *Controller) settle(ctx context.Context, name string, deadline time.Time) error {
-	run, ok, err := q.runner.Finished(ctx, name)
-	if err != nil || !ok {
-		return err
-	}
-	cleanupErr := q.runner.Cleanup(ctx, run, deadline)
-	if cleanupErr != nil {
-		q.retryAt[run.ID] = time.Now().Add(startBackoff)
-		if run.CleanupPending {
-			return cleanupErr
-		}
-	}
+func (q *Controller) settle(ctx context.Context, run Run, pending bool) error {
 	if err := q.lock(ctx); err != nil {
 		return err
 	}
 	defer q.unlock()
 	if run.PendingRerun {
 		if _, err := q.runner.Enqueue(ctx, run.Repository, run.Rerun, &run); err != nil {
-			return errors.Join(cleanupErr, err)
+			return err
 		}
 	}
-	count, err := q.runner.Settle(ctx, run, cleanupErr != nil)
+	count, err := q.runner.Settle(ctx, run, pending)
 	if err == nil && count {
 		result := "success"
 		if run.Failed {
@@ -67,44 +56,79 @@ func (q *Controller) settle(ctx context.Context, name string, deadline time.Time
 		q.metrics.RunsFinished.WithLabelValues(result).Inc()
 		slog.Info("Run finished", "repository", run.Repository, "job", run.Name, "result", result)
 	}
-	return errors.Join(cleanupErr, err)
-}
-
-// Reconcile settles finished runs and starts waiting ones up to the
-// concurrency limit. It must not run concurrently with itself.
-func (q *Controller) Reconcile(ctx context.Context) error {
-	_, err := q.reconcile(ctx)
 	return err
 }
 
-func (q *Controller) reconcile(ctx context.Context) (bool, error) {
+func (q *Controller) settleReruns(ctx context.Context, runs []Run) (bool, error) {
+	var errs []error
+	changed := false
+	for _, run := range runs {
+		if run.State != queue.Finished || run.Settled || !run.PendingRerun {
+			continue
+		}
+		latest, ok, err := q.runner.Finished(ctx, run.Name)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if !ok || latest.ID != run.ID || !latest.PendingRerun {
+			continue
+		}
+		if err := q.settle(ctx, latest, true); err != nil {
+			errs = append(errs, err)
+		} else {
+			changed = true
+		}
+	}
+	return changed, errors.Join(errs...)
+}
+
+// Reconcile settles finished runs and starts waiting ones up to the
+// concurrency limit. It must not run concurrently with itself or Run.
+func (q *Controller) Reconcile(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	work := newCleanups(true)
+	defer func() {
+		cancel()
+		work.workers.Wait()
+	}()
+	var errs []error
+	for {
+		_, err := q.reconcile(ctx, work)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if len(work.active) == 0 || errors.Is(err, ErrStartUnknown) {
+			return errors.Join(errs...)
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(append(errs, ctx.Err())...)
+		case <-work.ready:
+		}
+	}
+}
+
+func (q *Controller) reconcile(ctx context.Context, work *cleanups) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
+	settleErr := work.finish(ctx, q)
 	runs, err := q.runner.List(ctx)
 	if err != nil {
-		return false, err
+		return false, errors.Join(settleErr, err)
 	}
-	var errs []error
-	settled := false
-	deadline := time.Now().Add(CleanupBudget)
-	for i := range runs {
-		if err := ctx.Err(); err != nil {
-			return false, err
-		}
-		if runs[i].State == queue.Finished && !runs[i].Settled && !time.Now().Before(q.retryAt[runs[i].ID]) {
-			errs = append(errs, q.settle(ctx, runs[i].Name, deadline))
-			settled = true
-		}
-	}
-	if settled {
+	work.launch(ctx, q, runs)
+	// Consume reruns before dispatch, but retain the predecessor until its
+	// credential has been revoked or expired.
+	changed, rerunErr := q.settleReruns(ctx, runs)
+	if changed {
 		if runs, err = q.runner.List(ctx); err != nil {
-			return false, errors.Join(append(errs, err)...)
+			return false, errors.Join(settleErr, rerunErr, err)
 		}
 	}
-
 	full, err := q.dispatch(ctx, runs)
-	return full, errors.Join(append(errs, err)...)
+	return full, errors.Join(settleErr, rerunErr, err)
 }
 
 func (q *Controller) dispatch(ctx context.Context, runs []Run) (bool, error) {
@@ -112,7 +136,7 @@ func (q *Controller) dispatch(ctx context.Context, runs []Run) (bool, error) {
 	waiting := map[string]bool{}
 	for i, e := range runs {
 		values[i] = e.Entry
-		if e.State == queue.Waiting || (e.State == queue.Finished && e.CleanupPending) {
+		if e.State == queue.Waiting || (e.State == queue.Finished && !e.Settled) {
 			waiting[runs[i].ID] = true
 		}
 	}
@@ -152,7 +176,7 @@ func (q *Controller) dispatch(ctx context.Context, runs []Run) (bool, error) {
 	return plan.Running() >= q.concurrency, errors.Join(append(errs, ctx.Err())...)
 }
 
-func (q *Controller) wait(ctx context.Context, full bool, delay time.Duration) {
+func (q *Controller) wait(ctx context.Context, ready <-chan struct{}, full bool, delay time.Duration) {
 	deadline := time.Now().Add(delay)
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
@@ -160,6 +184,8 @@ func (q *Controller) wait(ctx context.Context, full bool, delay time.Duration) {
 	case <-ctx.Done():
 		return
 	case <-q.wake:
+		return
+	case <-ready:
 		return
 	case <-timer.C:
 		return
@@ -173,12 +199,15 @@ func (q *Controller) wait(ctx context.Context, full bool, delay time.Duration) {
 	select {
 	case <-ctx.Done():
 	case <-q.wake:
+	case <-ready:
 	case <-timer.C:
 	}
 }
 
 // Run watches managed runs for one leader term and reports each pass to done.
 func (q *Controller) Run(ctx context.Context, done func(error)) {
+	work := newCleanups(false)
+	defer work.workers.Wait()
 	var workers sync.WaitGroup
 	workers.Go(func() { q.runner.Watch(ctx, q.signal) })
 	defer workers.Wait()
@@ -190,7 +219,7 @@ func (q *Controller) Run(ctx context.Context, done func(error)) {
 		default:
 		}
 		started := time.Now()
-		full, err := q.reconcile(ctx)
+		full, err := q.reconcile(ctx, work)
 		if ctx.Err() != nil {
 			return
 		}
@@ -204,6 +233,6 @@ func (q *Controller) Run(ctx context.Context, done func(error)) {
 				delay = min(delay, time.Until(at))
 			}
 		}
-		q.wait(ctx, full, delay)
+		q.wait(ctx, work.ready, full, delay)
 	}
 }

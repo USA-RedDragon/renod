@@ -50,6 +50,8 @@ type Runner interface {
 	Drop(ctx context.Context, run Run) error
 	// Finished refreshes a completion before cleanup. False means no work remains.
 	Finished(ctx context.Context, name string) (Run, bool, error)
+	// Cleanup may run concurrently on finished snapshots. It must honor
+	// cancellation and must not release credentials for another run.
 	Cleanup(ctx context.Context, run Run, deadline time.Time) error
 	// Settle durably consumes a rerun even if cleanup remains pending. Only
 	// the first successful settlement returns true for completion accounting.
@@ -63,5 +65,5 @@ type Runner interface {
 // ErrStartUnknown stops further starts in this pass to preserve the limit.
 var ErrStartUnknown = errors.New("job start could not be confirmed")
 
-// CleanupBudget bounds credential cleanup across one pass or one rejected start.
+// CleanupBudget bounds each finished-run cleanup or rejected-start revocation.
 const CleanupBudget = 3 * time.Second
