@@ -58,12 +58,13 @@ type Mount struct {
 }
 
 type Container struct {
-	ID          string `json:"Id"`
-	Name, Image string
-	Config      ContainerConfig
-	HostConfig  HostConfig
-	State       ContainerState
-	Mounts      []Mount
+	ID              string `json:"Id"`
+	Name, Image     string
+	Config          ContainerConfig
+	HostConfig      HostConfig
+	State           ContainerState
+	Mounts          []Mount
+	NetworkSettings struct{ Networks map[string]json.RawMessage }
 }
 
 type ContainerState struct {

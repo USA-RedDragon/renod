@@ -77,16 +77,46 @@ func hardened(c Container, want CreateRequest) bool {
 	if c.Image != want.Image || cfg.User != want.User || !slices.Equal(cfg.Entrypoint, want.Entrypoint) || !slices.Equal(cfg.Cmd, want.Cmd) || !slices.Equal(cfg.Healthcheck.Test, want.Healthcheck.Test) {
 		return false
 	}
-	if h.Privileged || !h.ReadonlyRootfs || h.AutoRemove || h.Init || h.RestartPolicy.Name != "no" || len(h.CapAdd) > 0 || !slices.Contains(h.CapDrop, "ALL") || !slices.Contains(h.SecurityOpt, noPrivileges) {
+	if h.Privileged || !h.ReadonlyRootfs || h.AutoRemove || h.Init || h.RestartPolicy.Name != "no" || len(h.CapAdd) > 0 || !permissions(h) {
 		return false
 	}
+	networks := c.NetworkSettings.Networks
+	_, connected := networks[want.HostConfig.NetworkMode]
+	if len(networks) > 0 && (!connected || len(networks) != 1) {
+		return false
+	}
+	if connected && h.NetworkMode == "bridge" {
+		h.NetworkMode = want.HostConfig.NetworkMode
+	}
 	return privateNamespaces(h) && limits(h, want.HostConfig)
+}
+
+func permissions(h HostConfig) bool {
+	if len(h.SecurityOpt) != 1 {
+		return false
+	}
+	if h.SecurityOpt[0] == noPrivileges && slices.Contains(h.CapDrop, "ALL") {
+		return true
+	}
+	// Rootless Podman expands ALL into its default capability set on inspect.
+	if h.SecurityOpt[0] != "no-new-privileges" {
+		return false
+	}
+	for _, capability := range strings.Fields("CHOWN DAC_OVERRIDE FOWNER FSETID KILL NET_BIND_SERVICE SETFCAP SETGID SETPCAP SETUID SYS_CHROOT") {
+		if !slices.Contains(h.CapDrop, capability) {
+			return false
+		}
+	}
+	return true
 }
 
 func privateNamespaces(h HostConfig) bool {
 	return (h.PidMode == "" || h.PidMode == privateMode) && h.IpcMode == privateMode && (h.UTSMode == "" || h.UTSMode == privateMode) && len(h.Devices) == 0 && len(h.PortBindings) == 0
 }
 func limits(h, w HostConfig) bool {
+	if len(h.Tmpfs) == 1 && h.Tmpfs[tempPath] == w.Tmpfs[tempPath]+",rprivate,tmpcopyup" {
+		h.Tmpfs = w.Tmpfs
+	}
 	return h.NetworkMode == w.NetworkMode && h.Memory == w.Memory && h.CPUPeriod == w.CPUPeriod && h.CPUQuota == w.CPUQuota && (w.PidsLimit == 0 || h.PidsLimit == w.PidsLimit) && maps.Equal(h.Tmpfs, w.Tmpfs)
 }
 
