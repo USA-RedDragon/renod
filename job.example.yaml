@@ -18,6 +18,88 @@ spec:
       containers:
         - name: renovate
           image: ghcr.io/renovatebot/renovate:45.56.1-full@sha256:4e435675102f4823a918e08d90593acc6fe8fddd83a3d636d44dfec450727c47
+          args:
+            - node
+            - --input-type=commonjs
+            - -e
+            - |
+              const { spawn } = require('node:child_process');
+              const { randomUUID } = require('node:crypto');
+              const fs = require('node:fs');
+              const { tmpdir, constants } = require('node:os');
+              const { join } = require('node:path');
+
+              const env = { ...process.env };
+              let directory;
+              let log;
+              try {
+                const candidate = join(tmpdir(), 'renovate-worker-' + randomUUID());
+                // Renovate lowercases LOG_FILE, including the path.
+                if (candidate === candidate.toLowerCase().trim()) {
+                  fs.mkdirSync(candidate, { mode: 0o700 });
+                  directory = candidate;
+                  const file = join(directory, 'worker.jsonl');
+                  fs.writeFileSync(file, '', { flag: 'wx', mode: 0o600 });
+                  log = file;
+                  env.RENOVATE_LOG_FILE = log;
+                  env.RENOVATE_LOG_FILE_FORMAT = 'json';
+                  env.RENOVATE_LOG_FILE_LEVEL = 'info';
+                }
+              } catch {
+                // If the private log is unavailable, keep Renovate's own exit status.
+              }
+
+              function rateLimited() {
+                if (!log || !env.RENOVATE_REPOSITORIES) return false;
+                // Bound the memory used to inspect a failed run's log.
+                if (fs.statSync(log).size > 8 * 1024 * 1024) return false;
+                const text = new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(log));
+                if (!text.endsWith('\n')) return false;
+                let finished;
+                for (const line of text.slice(0, -1).split('\n')) {
+                  const record = JSON.parse(line);
+                  if (!record || typeof record !== 'object' || Array.isArray(record)) return false;
+                  if (record.msg !== 'Repository finished') continue;
+                  if (finished) return false;
+                  finished = record;
+                }
+                return finished?.repository === env.RENOVATE_REPOSITORIES &&
+                  finished.result === 'rate-limit-exceeded' && finished.exitCode === 4;
+              }
+
+              // Keep Renovate in its own group so dumb-init does not deliver signals twice.
+              const worker = spawn('renovate', [], { env, stdio: 'inherit', detached: true });
+              let interrupted = false;
+              const handlers = new Map(['SIGTERM', 'SIGINT'].map((signal) => [signal, () => {
+                interrupted = true;
+                if (worker.pid) {
+                  try { process.kill(-worker.pid, signal); } catch (error) {
+                    if (error.code !== 'ESRCH') throw error;
+                  }
+                }
+              }]));
+              for (const [signal, handler] of handlers) process.on(signal, handler);
+              let launchError;
+              worker.on('error', (error) => { launchError = error; });
+              worker.on('close', (code, signal) => {
+                let status = launchError ? (launchError.code === 'ENOENT' ? 127 : 126) : code;
+                try {
+                  if (code === 4 && !interrupted && rateLimited()) status = 75;
+                } catch {
+                  // Malformed or unreadable logs are not enough to classify the failure.
+                } finally {
+                  if (directory) {
+                    try { fs.rmSync(directory, { recursive: true, force: true }); } catch {}
+                  }
+                }
+                for (const [name, handler] of handlers) process.removeListener(name, handler);
+                if (signal) {
+                  process.exitCode = 128 + constants.signals[signal];
+                  process.kill(process.pid, signal);
+                } else {
+                  process.exitCode = status;
+                }
+              });
           env:
             - name: RENOVATE_BINARY_SOURCE
               value: global
