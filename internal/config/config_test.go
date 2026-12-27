@@ -11,6 +11,8 @@ import (
 	"github.com/goccy/go-yaml"
 )
 
+const repositoriesEnv = "REPOSITORIES"
+
 func load(env map[string]string) (*config.Config, error) {
 	return configulator.New(config.ConfigSchema()).
 		WithEnvironmentVariables(&configulator.EnvironmentVariableOptions{Separator: "_"}).
@@ -23,7 +25,7 @@ func validEnv() map[string]string {
 		"GITHUB_APP_ID":         "1",
 		"GITHUB_PRIVATE_KEY":    "key",
 		"GITHUB_WEBHOOK_SECRET": "secret",
-		"REPOSITORIES":          "example-org/*,alice/tool",
+		repositoriesEnv:         "example-org/*,alice/tool",
 	}
 }
 
@@ -66,7 +68,7 @@ func TestValidate(t *testing.T) {
 		{"LOG_LEVEL", "loud", config.ErrInvalidLogLevel},
 		{"PROVIDER", "unknown", config.ErrInvalidProvider},
 		{"GITHUB_APP_ID", "-1", config.ErrInvalidAppID},
-		{"REPOSITORIES", "example-org/[", config.ErrInvalidRepositories},
+		{repositoriesEnv, "example-org/[", config.ErrInvalidRepositories},
 		{"SCHEDULE_INTERVAL", "1s", config.ErrInvalidInterval},
 		{"JOBS_CONCURRENCY", "0", config.ErrInvalidConcurrency},
 	}
