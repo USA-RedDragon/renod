@@ -87,9 +87,11 @@ func runTerm(ctx context.Context, lock *resourcelock.LeaseLock, m *metrics.Metri
 		if term.Err() == nil {
 			m.Leader.Set(1)
 			work(term)
+			m.Leader.Set(0)
 			m.Queued.Set(0)
 			m.Running.Set(0)
-			m.Leader.Set(0)
+			m.Repositories.Set(0)
+			m.CredentialReleasesPending.Set(0)
 		}
 		<-stopped
 	case <-stopped:

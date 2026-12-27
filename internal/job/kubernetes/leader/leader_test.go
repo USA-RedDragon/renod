@@ -42,6 +42,9 @@ func TestHandoverWaitsForWorkers(t *testing.T) {
 		go leader.Run(first, client.CoordinationV1(), namespace, leader.Identity(""), m, func(ctx context.Context) {
 			m.Queued.Set(2)
 			m.Running.Set(1)
+			m.Repositories.Set(3)
+			m.CredentialReleasesPending.Set(4)
+			m.LastSuccessfulSweep.SetToCurrentTime()
 			<-ctx.Done()
 			<-joined
 		})
@@ -64,10 +67,13 @@ func TestHandoverWaitsForWorkers(t *testing.T) {
 		if holder(t, client) != "" {
 			t.Fatal("lease not released after shutdown")
 		}
-		for _, g := range []prometheus.Gauge{m.Leader, m.Queued, m.Running} {
+		for _, g := range []prometheus.Gauge{m.Leader, m.Queued, m.Running, m.Repositories, m.CredentialReleasesPending} {
 			if testutil.ToFloat64(g) != 0 {
 				t.Error("a leadership gauge remained set after shutdown")
 			}
+		}
+		if testutil.ToFloat64(m.LastSuccessfulSweep) == 0 || testutil.ToFloat64(standby.LastSuccessfulSweep) != 0 {
+			t.Error("last local sweep should survive handover without carrying over to the next leader")
 		}
 		time.Sleep(3 * time.Second)
 		synctest.Wait()

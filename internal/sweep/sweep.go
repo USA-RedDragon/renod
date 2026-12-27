@@ -28,6 +28,8 @@ func New(lister vcs.Lister, f *filter.Filter, enqueue func(ctx context.Context, 
 
 // Sweep queues every selected repository once.
 func (s *Sweeper) Sweep(ctx context.Context) error {
+	started := time.Now()
+	defer func() { s.metrics.SweepDuration.Observe(time.Since(started).Seconds()) }()
 	repos, err := s.lister.Repositories(ctx)
 	errs := []error{err}
 	selected := 0
@@ -49,6 +51,7 @@ func (s *Sweeper) Sweep(ctx context.Context) error {
 	}
 	s.metrics.Sweeps.WithLabelValues("success").Inc()
 	s.metrics.Repositories.Set(float64(selected))
+	s.metrics.LastSuccessfulSweep.SetToCurrentTime()
 	slog.Info("Sweep finished", "repositories", selected)
 	return nil
 }
