@@ -13,11 +13,12 @@ const (
 	TriggerSchedule Trigger = "schedule"
 	TriggerWebhook  Trigger = "webhook"
 	TriggerManual   Trigger = "manual"
+	TriggerRetry    Trigger = "retry"
 )
 
 // urgent runs start before scheduled ones, so that a checked box in the
 // Dependency Dashboard does not wait for a whole sweep.
-func (t Trigger) urgent() bool { return t != TriggerSchedule }
+func (t Trigger) urgent() bool { return t != TriggerSchedule && t != TriggerRetry }
 
 // Outcome is what a request does.
 type Outcome string

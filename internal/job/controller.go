@@ -26,6 +26,7 @@ type Controller struct {
 	arrivals    chan struct{}
 	mu          chan struct{}
 	retryAt     map[string]time.Time
+	nextRun     time.Time
 }
 
 // New returns a controller. Enqueue alone needs no credentials.
