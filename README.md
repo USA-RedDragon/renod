@@ -43,6 +43,8 @@ The server sets the name, `suspend` and these variables of the `renovate` contai
 
 If the manifest leaves them out, `backoffLimit` is 0, `activeDeadlineSeconds` is 3600, `ttlSecondsAfterFinished` is 86400, `restartPolicy` is `Never` and the service account token is not mounted. GitHub tokens expire after an hour, so a longer deadline does not help.
 
+The server enables `ttlSecondsAfterFinished` only after deleting the token and queueing any requested rerun. Kubernetes measures the TTL from the time the Job finished.
+
 ## Permissions
 
 The service account of the server needs this Role in its own namespace:
