@@ -7,7 +7,7 @@ http:
   bind: "[::]"
   # Port to listen on (1-65535)
   port: 8080
-# Version control provider: github, gitea or forgejo
+# Version control provider: github, gitea, forgejo or gitlab
 provider: "github"
 # Forgejo bot account
 forgejo:
@@ -41,6 +41,18 @@ github:
   # webhook-secret: "(secret)"
   # Ignore issue and pull request webhook events sent by other bots
   ignore-bots: false
+# GitLab worker account and webhook settings
+gitlab:
+  # HTTPS GitLab API v4 root, including any instance subpath (required for gitlab)
+  # endpoint: ""
+  # Dedicated GitLab worker token with Developer role and api scope (required for gitlab)
+  # token: "(secret)"
+  # GitLab webhook authentication: signing, token (legacy), or disabled
+  webhook-mode: "signing"
+  # GitLab signing token or legacy secret matching webhook-mode (required unless disabled)
+  # webhook-secret: "(secret)"
+  # Optional PEM CA bundle for the server's GitLab API requests
+  # ca-file: ""
 # At least one repository glob, such as example-org/*. Matching ignores case
 # repositories: []
 # Run on repositories that are forks

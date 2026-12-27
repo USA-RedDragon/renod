@@ -32,10 +32,11 @@ const (
 type Config struct {
 	LogLevel     LogLevel   `name:"log-level" description:"Logging level for the application. One of debug, info, warn, or error" default:"info"`
 	HTTP         HTTP       `name:"http" description:"HTTP server configuration"`
-	Provider     string     `name:"provider" default:"github" description:"Version control provider: github, gitea or forgejo"`
+	Provider     string     `name:"provider" default:"github" description:"Version control provider: github, gitea, forgejo or gitlab"`
 	Forgejo      Forge      `name:"forgejo" description:"Forgejo bot account"`
 	Gitea        Forge      `name:"gitea" description:"Gitea bot account"`
 	GitHub       GitHub     `name:"github" description:"GitHub App configuration"`
+	GitLab       GitLab     `name:"gitlab" description:"GitLab worker account and webhook settings"`
 	Repositories []string   `name:"repositories" description:"At least one repository glob, such as example-org/*. Matching ignores case" required:"true"`
 	Forks        bool       `name:"forks" description:"Run on repositories that are forks" default:"true"`
 	Schedule     Schedule   `name:"schedule" description:"Periodic runs of every repository"`
@@ -126,6 +127,8 @@ func (c Config) validateProvider() error {
 		return c.Gitea.validate(c.Provider)
 	case ProviderGitHub:
 		return c.GitHub.validate()
+	case ProviderGitLab:
+		return c.GitLab.validate()
 	default:
 		return ErrInvalidProvider
 	}

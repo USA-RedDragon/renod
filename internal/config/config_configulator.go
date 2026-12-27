@@ -41,6 +41,14 @@ type gitHubShadow struct {
 	IgnoreBots    *bool   `json:"ignore-bots"    toml:"ignore-bots"    yaml:"ignore-bots"`
 }
 
+type gitLabShadow struct {
+	Endpoint      *string `json:"endpoint"       toml:"endpoint"       yaml:"endpoint"`
+	Token         *string `json:"token"          toml:"token"          yaml:"token"`
+	WebhookMode   *string `json:"webhook-mode"   toml:"webhook-mode"   yaml:"webhook-mode"`
+	WebhookSecret *string `json:"webhook-secret" toml:"webhook-secret" yaml:"webhook-secret"`
+	CAFile        *string `json:"ca-file"        toml:"ca-file"        yaml:"ca-file"`
+}
+
 type scheduleShadow struct {
 	Enabled  *bool          `json:"enabled"  toml:"enabled"  yaml:"enabled"`
 	Interval *impl.Duration `json:"interval" toml:"interval" yaml:"interval"`
@@ -63,6 +71,7 @@ type configShadow struct {
 	Forgejo      *forgeShadow      `json:"forgejo"      toml:"forgejo"      yaml:"forgejo"`
 	Gitea        *forgeShadow      `json:"gitea"        toml:"gitea"        yaml:"gitea"`
 	GitHub       *gitHubShadow     `json:"github"       toml:"github"       yaml:"github"`
+	GitLab       *gitLabShadow     `json:"gitlab"       toml:"gitlab"       yaml:"gitlab"`
 	Repositories *[]string         `json:"repositories" toml:"repositories" yaml:"repositories"`
 	Forks        *bool             `json:"forks"        toml:"forks"        yaml:"forks"`
 	Schedule     *scheduleShadow   `json:"schedule"     toml:"schedule"     yaml:"schedule"`
@@ -93,6 +102,8 @@ func configApplyDefaults(cfg *Config, _ string, set configulator.SetOrigin) erro
 	set("github.endpoint", configulator.LayerDefault, "default tag")
 	cfg.GitHub.IgnoreBots = false
 	set("github.ignore-bots", configulator.LayerDefault, "default tag")
+	cfg.GitLab.WebhookMode = "signing"
+	set("gitlab.webhook-mode", configulator.LayerDefault, "default tag")
 	cfg.Forks = true
 	set("forks", configulator.LayerDefault, "default tag")
 	cfg.Schedule.Enabled = true
@@ -192,6 +203,28 @@ func (s *configShadow) applyTo(cfg *Config, _ string, set configulator.SetOrigin
 		if s.GitHub.IgnoreBots != nil {
 			cfg.GitHub.IgnoreBots = *s.GitHub.IgnoreBots
 			set("github.ignore-bots", configulator.LayerFile, file)
+		}
+	}
+	if s.GitLab != nil {
+		if s.GitLab.Endpoint != nil {
+			cfg.GitLab.Endpoint = *s.GitLab.Endpoint
+			set("gitlab.endpoint", configulator.LayerFile, file)
+		}
+		if s.GitLab.Token != nil {
+			cfg.GitLab.Token = *s.GitLab.Token
+			set("gitlab.token", configulator.LayerFile, file)
+		}
+		if s.GitLab.WebhookMode != nil {
+			cfg.GitLab.WebhookMode = *s.GitLab.WebhookMode
+			set("gitlab.webhook-mode", configulator.LayerFile, file)
+		}
+		if s.GitLab.WebhookSecret != nil {
+			cfg.GitLab.WebhookSecret = *s.GitLab.WebhookSecret
+			set("gitlab.webhook-secret", configulator.LayerFile, file)
+		}
+		if s.GitLab.CAFile != nil {
+			cfg.GitLab.CAFile = *s.GitLab.CAFile
+			set("gitlab.ca-file", configulator.LayerFile, file)
 		}
 	}
 	if s.Repositories != nil {
@@ -338,6 +371,26 @@ func configApplyEnv(cfg *Config, ec configulator.EnvContext, set configulator.Se
 		cfg.GitHub.IgnoreBots = p
 		set("github.ignore-bots", configulator.LayerEnv, n)
 	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "gitlab", "endpoint"); ok {
+		cfg.GitLab.Endpoint = v
+		set("gitlab.endpoint", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "gitlab", "token"); ok {
+		cfg.GitLab.Token = v
+		set("gitlab.token", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "gitlab", "webhook-mode"); ok {
+		cfg.GitLab.WebhookMode = v
+		set("gitlab.webhook-mode", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "gitlab", "webhook-secret"); ok {
+		cfg.GitLab.WebhookSecret = v
+		set("gitlab.webhook-secret", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "gitlab", "ca-file"); ok {
+		cfg.GitLab.CAFile = v
+		set("gitlab.ca-file", configulator.LayerEnv, n)
+	}
 	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "repositories"); ok {
 		lst := impl.SplitList(v, ec.ArraySeparator)
 		cfg.Repositories = lst
@@ -437,6 +490,11 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 		"github" + o.Separator + "private-key",
 		"github" + o.Separator + "webhook-secret",
 		"github" + o.Separator + "ignore-bots",
+		"gitlab" + o.Separator + "endpoint",
+		"gitlab" + o.Separator + "token",
+		"gitlab" + o.Separator + "webhook-mode",
+		"gitlab" + o.Separator + "webhook-secret",
+		"gitlab" + o.Separator + "ca-file",
 		"repositories",
 		"forks",
 		"schedule" + o.Separator + "enabled",
@@ -463,7 +521,7 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 	fs.String(names[0], "info", "Logging level for the application. One of debug, info, warn, or error")
 	fs.String(names[1], "[::]", "Address to listen on. The default, [::], listens on all interfaces")
 	fs.Uint16(names[2], 8080, "Port to listen on (1-65535)")
-	fs.String(names[3], "github", "Version control provider: github, gitea or forgejo")
+	fs.String(names[3], "github", "Version control provider: github, gitea, forgejo or gitlab")
 	fs.String(names[4], "", "HTTPS instance root, including any subpath, without /api/v1 (required when selected)")
 	fs.String(names[5], "", "Dedicated bot access token (required when selected)")
 	fs.String(names[6], "", "Native JSON webhook signing secret (required when selected)")
@@ -477,14 +535,19 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 	fs.String(names[14], "", "GitHub App private key in PEM form (required for github)")
 	fs.String(names[15], "", "Secret that GitHub signs webhook deliveries with (required for github)")
 	fs.Bool(names[16], false, "Ignore issue and pull request webhook events sent by other bots")
-	fs.StringSlice(names[17], nil, "At least one repository glob, such as example-org/*. Matching ignores case")
-	fs.Bool(names[18], true, "Run on repositories that are forks")
-	fs.Bool(names[19], true, "Queue every repository at startup and then once per interval")
-	fs.Duration(names[20], time.Duration(int64(3600000000000)), "Time between sweeps")
-	fs.String(names[21], "job.yaml", "Path of the Kubernetes Job manifest that each run is made from")
-	fs.Var(impl.NewInt(2), names[22], "Number of Renovate Jobs that run at the same time")
-	fs.String(names[23], "", "Namespace of the Jobs. Defaults to the namespace of the pod")
-	fs.String(names[24], "", "Path of a kubeconfig file. Defaults to the service account of the pod")
+	fs.String(names[17], "", "HTTPS GitLab API v4 root, including any instance subpath (required for gitlab)")
+	fs.String(names[18], "", "Dedicated GitLab worker token with Developer role and api scope (required for gitlab)")
+	fs.String(names[19], "signing", "GitLab webhook authentication: signing, token (legacy), or disabled")
+	fs.String(names[20], "", "GitLab signing token or legacy secret matching webhook-mode (required unless disabled)")
+	fs.String(names[21], "", "Optional PEM CA bundle for the server's GitLab API requests")
+	fs.StringSlice(names[22], nil, "At least one repository glob, such as example-org/*. Matching ignores case")
+	fs.Bool(names[23], true, "Run on repositories that are forks")
+	fs.Bool(names[24], true, "Queue every repository at startup and then once per interval")
+	fs.Duration(names[25], time.Duration(int64(3600000000000)), "Time between sweeps")
+	fs.String(names[26], "job.yaml", "Path of the Kubernetes Job manifest that each run is made from")
+	fs.Var(impl.NewInt(2), names[27], "Number of Renovate Jobs that run at the same time")
+	fs.String(names[28], "", "Namespace of the Jobs. Defaults to the namespace of the pod")
+	fs.String(names[29], "", "Path of a kubeconfig file. Defaults to the service account of the pod")
 	return nil
 }
 
@@ -692,6 +755,66 @@ func configApplyPFlags(cfg *Config, fs *pflag.FlagSet, o *cpflag.Options, _ stri
 		}
 		cfg.GitHub.IgnoreBots = v
 		set("github.ignore-bots", configulator.LayerCLI, "--"+n)
+	}
+	if n := "gitlab" + o.Separator + "endpoint"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "gitlab.endpoint",
+				Source: "--" + n,
+			}
+		}
+		cfg.GitLab.Endpoint = v
+		set("gitlab.endpoint", configulator.LayerCLI, "--"+n)
+	}
+	if n := "gitlab" + o.Separator + "token"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "gitlab.token",
+				Source: "--" + n,
+			}
+		}
+		cfg.GitLab.Token = v
+		set("gitlab.token", configulator.LayerCLI, "--"+n)
+	}
+	if n := "gitlab" + o.Separator + "webhook-mode"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "gitlab.webhook-mode",
+				Source: "--" + n,
+			}
+		}
+		cfg.GitLab.WebhookMode = v
+		set("gitlab.webhook-mode", configulator.LayerCLI, "--"+n)
+	}
+	if n := "gitlab" + o.Separator + "webhook-secret"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "gitlab.webhook-secret",
+				Source: "--" + n,
+			}
+		}
+		cfg.GitLab.WebhookSecret = v
+		set("gitlab.webhook-secret", configulator.LayerCLI, "--"+n)
+	}
+	if n := "gitlab" + o.Separator + "ca-file"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "gitlab.ca-file",
+				Source: "--" + n,
+			}
+		}
+		cfg.GitLab.CAFile = v
+		set("gitlab.ca-file", configulator.LayerCLI, "--"+n)
 	}
 	if n := "repositories"; fs.Changed(n) {
 		v, err := fs.GetStringSlice(n)
@@ -910,6 +1033,25 @@ func (s *configShadow) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 					return err
 				}
 				s.GitHub = &sub
+			}
+		case "gitlab":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginObject {
+					return configJSONError("gitlab", open, fmt.Errorf("expected an object, got %v", open.Kind()))
+				}
+				var sub gitLabShadow
+				if err := sub.decodeJSON(dec, "gitlab"); err != nil {
+					return err
+				}
+				s.GitLab = &sub
 			}
 		case "repositories":
 			if dec.PeekKind() == jsontext.KindNull {
@@ -1284,6 +1426,112 @@ func (s *gitHubShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
 
 // decodeJSON decodes the members of an object whose opening brace has
 // been read. path is the object's dotted path.
+func (s *gitLabShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if tok.Kind() == jsontext.KindEndObject {
+			return nil
+		}
+		switch key := tok.String(); key {
+		case "endpoint":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.Endpoint = &str
+			default:
+				return configJSONError(path+".endpoint", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		case "token":
+			if err := func() error {
+				v, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				switch v.Kind() {
+				case jsontext.KindNull:
+				case jsontext.KindString:
+					str := v.String()
+					s.Token = &str
+				default:
+					return configJSONError(path+".token", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+				}
+				return nil
+			}(); err != nil {
+				return &configulator.ParseError{
+					Err:   errors.New("invalid value"),
+					Path:  path + ".token",
+					Value: "(redacted)",
+				}
+			}
+		case "webhook-mode":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.WebhookMode = &str
+			default:
+				return configJSONError(path+".webhook-mode", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		case "webhook-secret":
+			if err := func() error {
+				v, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				switch v.Kind() {
+				case jsontext.KindNull:
+				case jsontext.KindString:
+					str := v.String()
+					s.WebhookSecret = &str
+				default:
+					return configJSONError(path+".webhook-secret", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+				}
+				return nil
+			}(); err != nil {
+				return &configulator.ParseError{
+					Err:   errors.New("invalid value"),
+					Path:  path + ".webhook-secret",
+					Value: "(redacted)",
+				}
+			}
+		case "ca-file":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.CAFile = &str
+			default:
+				return configJSONError(path+".ca-file", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		default:
+			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
+				return &configulator.UnknownKeyError{Path: path + "." + configQuoteKey(key)}
+			}
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// decodeJSON decodes the members of an object whose opening brace has
+// been read. path is the object's dotted path.
 func (s *scheduleShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
 	for {
 		tok, err := dec.ReadToken()
@@ -1470,6 +1718,11 @@ func (c Config) PrintConfig() string {
 	b.WriteString("github.private-key = (redacted)\n")
 	b.WriteString("github.webhook-secret = (redacted)\n")
 	fmt.Fprintf(&b, "github.ignore-bots = %v\n", c.GitHub.IgnoreBots)
+	fmt.Fprintf(&b, "gitlab.endpoint = %v\n", c.GitLab.Endpoint)
+	b.WriteString("gitlab.token = (redacted)\n")
+	fmt.Fprintf(&b, "gitlab.webhook-mode = %v\n", c.GitLab.WebhookMode)
+	b.WriteString("gitlab.webhook-secret = (redacted)\n")
+	fmt.Fprintf(&b, "gitlab.ca-file = %v\n", c.GitLab.CAFile)
 	fmt.Fprintf(&b, "repositories = %v\n", c.Repositories)
 	fmt.Fprintf(&b, "forks = %v\n", c.Forks)
 	fmt.Fprintf(&b, "schedule.enabled = %v\n", c.Schedule.Enabled)
