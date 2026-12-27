@@ -98,18 +98,20 @@ type payload struct {
 	RepositoriesAdded []github.Repository `json:"repositories_added"`
 }
 
-func (h *Handler) verify(body []byte, header string) bool {
+func signature(header string) ([sha256.Size]byte, bool) {
+	var got [sha256.Size]byte
 	text, ok := strings.CutPrefix(header, signaturePrefix)
-	if !ok {
-		return false
+	if !ok || len(text) != hex.EncodedLen(len(got)) {
+		return got, false
 	}
-	got, err := hex.DecodeString(text)
-	if err != nil {
-		return false
-	}
-	mac := hmac.New(sha256.New, h.secret)
-	mac.Write(body)
-	return hmac.Equal(got, mac.Sum(nil))
+	_, err := hex.Decode(got[:], []byte(text))
+	return got, err == nil
+}
+
+func (h *Handler) rejectSignature(w http.ResponseWriter) {
+	h.metrics.SignatureFailures.Inc()
+	slog.Warn("Rejected a webhook delivery with a missing or wrong signature")
+	http.Error(w, "invalid signature", http.StatusUnauthorized)
 }
 
 // targets returns candidate repositories before filter and actor checks.
@@ -194,6 +196,15 @@ func readBody(w http.ResponseWriter, r *http.Request, deadline time.Time) ([]byt
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength > maxBody {
+		http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	got, ok := signature(r.Header.Get("X-Hub-Signature-256"))
+	if !ok {
+		h.rejectSignature(w)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), deliveryTimeout)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
@@ -201,10 +212,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !h.verify(body, r.Header.Get("X-Hub-Signature-256")) {
-		h.metrics.SignatureFailures.Inc()
-		slog.Warn("Rejected a webhook delivery with a missing or wrong signature")
-		http.Error(w, "invalid signature", http.StatusUnauthorized)
+	mac := hmac.New(sha256.New, h.secret)
+	mac.Write(body)
+	var digest [sha256.Size]byte
+	if !hmac.Equal(got[:], mac.Sum(digest[:0])) {
+		h.rejectSignature(w)
 		return
 	}
 

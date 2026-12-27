@@ -36,7 +36,7 @@ func TestDeliveryBodyDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := &deadlineWriter{ResponseRecorder: httptest.NewRecorder()}
 		start := time.Now()
-		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, webhookPath, http.NoBody)
+		r := signedRequest(t.Context(), push, bodyPush)
 		r.Body = io.NopCloser(readFunc(func([]byte) (int, error) {
 			if budget := w.deadline.Sub(start); budget <= 0 || budget >= 10*time.Second {
 				t.Errorf("body read deadline gives budget %s; want 0 < budget < 10s", budget)
