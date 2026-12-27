@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/job"
@@ -24,19 +25,21 @@ var _ job.Runner = (*Runner)(nil)
 
 // Runner stores waiting runs as suspended Jobs and starts them in place.
 type Runner struct {
-	identity string
-	leases   coordination.LeaseInterface
-	cursor   *coordinationv1.Lease
-	jobs     batchclient.JobInterface
-	watch    batchclient.JobInterface
-	secrets  coreclient.SecretInterface
-	template *Template
-	cleanup  vcs.CredentialCleanup
+	binding   vcs.Binding
+	canonical func(string) string
+	identity  string
+	leases    coordination.LeaseInterface
+	cursor    *coordinationv1.Lease
+	jobs      batchclient.JobInterface
+	watch     batchclient.JobInterface
+	secrets   coreclient.SecretInterface
+	template  *Template
+	cleanup   vcs.CredentialCleanup
 }
 
 // New uses a separate, long-lived client for the watch.
 func New(jobs, watch batchclient.JobInterface, secrets coreclient.SecretInterface, leases coordination.LeaseInterface, template *Template, cleanup vcs.CredentialCleanup) *Runner {
-	return &Runner{leases: leases, jobs: jobs, watch: watch, secrets: secrets, template: template, cleanup: cleanup}
+	return &Runner{canonical: strings.ToLower, leases: leases, jobs: jobs, watch: watch, secrets: secrets, template: template, cleanup: cleanup}
 }
 
 type state int
@@ -74,6 +77,11 @@ func (q *Runner) list(ctx context.Context, selector string) ([]batchv1.Job, erro
 	list, err := q.jobs.List(ctx, metav1.ListOptions{LabelSelector: labels})
 	if err != nil {
 		return nil, fmt.Errorf("list Jobs: %w", err)
+	}
+	for i := range list.Items {
+		if err := q.checkJob(&list.Items[i]); err != nil {
+			return nil, fmt.Errorf("validate Job %s: %w", list.Items[i].Name, err)
+		}
 	}
 	return list.Items, nil
 }
@@ -135,12 +143,12 @@ func describe(j *batchv1.Job) job.Run {
 	return run
 }
 
-func observed(run job.Run) (*batchv1.Job, error) {
+func (q *Runner) observed(run job.Run) (*batchv1.Job, error) {
 	j, ok := run.Reference.(*batchv1.Job)
 	if !ok || j == nil || string(j.UID) != run.ID || j.Name != run.Name {
 		return nil, fmt.Errorf("missing observation of Job %s", run.Name)
 	}
-	return j, nil
+	return j, q.checkJob(j)
 }
 
 // List reads an authoritative snapshot without caching it.

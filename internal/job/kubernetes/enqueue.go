@@ -51,7 +51,8 @@ func nextName(repository string, jobs []batchv1.Job) string {
 }
 
 func (q *Runner) tryEnqueue(ctx context.Context, repository string, trigger queue.Trigger, predecessor *job.Run) (queue.Outcome, error) {
-	jobs, err := q.list(ctx, labelRepository+"="+repositoryHash(repository))
+	key := q.canonical(repository)
+	jobs, err := q.list(ctx, labelRepository+"="+repositoryHash(key))
 	if err != nil {
 		return "", err
 	}
@@ -64,6 +65,9 @@ func (q *Runner) tryEnqueue(ctx context.Context, repository string, trigger queu
 	}
 	entries := make([]queue.Entry, len(jobs))
 	for i := range jobs {
+		if q.canonical(jobs[i].Annotations[annotationRepository]) != key {
+			return "", errForeign
+		}
 		entries[i] = describe(&jobs[i]).Entry
 	}
 	outcome, index := queue.Decide(entries, trigger)
@@ -77,7 +81,9 @@ func (q *Runner) tryEnqueue(ctx context.Context, repository string, trigger queu
 	if outcome != queue.Queued {
 		return outcome, nil
 	}
-	job := q.template.build(repository, nextName(repository, jobs), trigger, time.Now())
+	job := q.template.build(repository, key, nextName(key, jobs), trigger, time.Now())
+	q.stamp(job.Labels)
+	q.stamp(job.Spec.Template.Labels)
 	if _, err := q.jobs.Create(ctx, job, metav1.CreateOptions{}); err != nil {
 		return "", fmt.Errorf("create Job %s: %w", job.Name, err)
 	}

@@ -18,7 +18,7 @@ const startTimeout = 3 * time.Second
 
 // Start publishes the credential before starting the observed run.
 func (q *Runner) Start(ctx context.Context, run jobs.Run, token vcs.Credential) (jobs.Run, bool, error) {
-	job, err := observed(run)
+	job, err := q.observed(run)
 	if err != nil {
 		q.cleanup.Discard(ctx, token)
 		return jobs.Run{}, false, err
@@ -32,6 +32,7 @@ func (q *Runner) Start(ctx context.Context, run jobs.Run, token vcs.Credential) 
 		return jobs.Run{}, false, err
 	}
 	secret := tokenSecret(job, token)
+	q.stamp(secret.Labels)
 	stored, err := q.secrets.Create(ctx, secret, metav1.CreateOptions{})
 	if apierrors.IsAlreadyExists(err) {
 		stored, err = q.replaceToken(ctx, job, secret)
@@ -68,7 +69,7 @@ func (q *Runner) resume(ctx context.Context, job *batchv1.Job, stored *corev1.Se
 			return describe(updated), true, nil
 		}
 		current, readErr := q.jobs.Get(ctx, job.Name, metav1.GetOptions{})
-		if readErr != nil || current.UID != job.UID {
+		if readErr != nil || current.UID != job.UID || q.checkJob(current) != nil {
 			return jobs.Run{}, false, errors.Join(jobs.ErrStartUnknown, err, readErr)
 		}
 		if state, _ := jobState(current); state != stateQueued {

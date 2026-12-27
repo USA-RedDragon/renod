@@ -18,10 +18,12 @@ import (
 type LogLevel string
 
 const (
-	LogLevelDebug LogLevel = "debug"
-	LogLevelInfo  LogLevel = "info"
-	LogLevelWarn  LogLevel = "warn"
-	LogLevelError LogLevel = "error"
+	ProviderGitHub          = "github"
+	appIDPath               = "github.app-id"
+	LogLevelDebug  LogLevel = "debug"
+	LogLevelInfo   LogLevel = "info"
+	LogLevelWarn   LogLevel = "warn"
+	LogLevelError  LogLevel = "error"
 )
 
 // Config is the configuration of renovate-server.
@@ -113,7 +115,7 @@ func (c Config) Validate() error {
 }
 func (c Config) validateProvider() error {
 	switch c.Provider {
-	case "github":
+	case ProviderGitHub:
 		return c.GitHub.validate()
 	default:
 		return ErrInvalidProvider
@@ -122,7 +124,7 @@ func (c Config) validateProvider() error {
 
 func (g GitHub) validate() error {
 	if g.AppID == 0 {
-		return &configulator.RequiredError{Path: "github.app-id"}
+		return &configulator.RequiredError{Path: appIDPath}
 	}
 	if strings.TrimSpace(g.PrivateKey) == "" {
 		return &configulator.RequiredError{Path: "github.private-key"}

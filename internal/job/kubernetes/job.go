@@ -20,10 +20,11 @@ import (
 )
 
 const (
-	jobKind       = "Job"
-	jobAPIVersion = "batch/v1"
-	containerName = "renovate"
-	tokenKey      = "token"
+	endpointVariable = "RENOVATE_ENDPOINT"
+	jobKind          = "Job"
+	jobAPIVersion    = "batch/v1"
+	containerName    = "renovate"
+	tokenKey         = "token"
 
 	labelManagedBy  = "app.kubernetes.io/managed-by"
 	managedBy       = "renovate-server"
@@ -104,9 +105,9 @@ func renovateContainer(job *batchv1.Job) int {
 
 // build returns the suspended Job of one run. The token comes from a Secret
 // with the same name, which is created when the Job starts.
-func (t *Template) build(repository, name string, trigger queue.Trigger, now time.Time) *batchv1.Job {
+func (t *Template) build(repository, key, name string, trigger queue.Trigger, now time.Time) *batchv1.Job {
 	job := t.job.DeepCopy()
-	hash := repositoryHash(repository)
+	hash := repositoryHash(key)
 	job.Name = name
 	job.GenerateName = ""
 	job.Namespace = ""
@@ -126,7 +127,7 @@ func (t *Template) build(repository, name string, trigger queue.Trigger, now tim
 	container := &job.Spec.Template.Spec.Containers[renovateContainer(job)]
 	managed := []corev1.EnvVar{
 		{Name: "RENOVATE_PLATFORM", Value: t.platform.Name},
-		{Name: "RENOVATE_ENDPOINT", Value: t.platform.Endpoint},
+		{Name: endpointVariable, Value: t.platform.Endpoint},
 		{Name: "RENOVATE_REPOSITORIES", Value: repository},
 		{Name: "RENOVATE_TOKEN", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
 			LocalObjectReference: corev1.LocalObjectReference{Name: job.Name},
@@ -163,9 +164,8 @@ func setAll(dst *map[string]string, values map[string]string) {
 	}
 }
 
-// Queue identity is case-insensitive, including across restarts.
 func repositoryHash(repository string) string {
-	sum := sha256.Sum256([]byte(strings.ToLower(repository)))
+	sum := sha256.Sum256([]byte(repository))
 	return hex.EncodeToString(sum[:])[:hashLength]
 }
 

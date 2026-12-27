@@ -40,6 +40,9 @@ func (q *Runner) readReleases(ctx context.Context) (*corev1.Secret, []vcs.Creden
 	if err != nil {
 		return nil, nil, errors.New("read revocation Secret")
 	}
+	if !q.matches(s.Labels) {
+		return nil, nil, errForeign
+	}
 	if s.Name != releaseName || s.Labels[labelManagedBy] != managedBy || len(s.OwnerReferences) != 0 {
 		return nil, nil, errors.New("unexpected revocation Secret owner")
 	}
@@ -125,11 +128,13 @@ func (q *Runner) updateReleases(ctx context.Context, add, remove []vcs.Credentia
 			Type:       corev1.SecretTypeOpaque,
 			Data:       map[string][]byte{releaseKey: data},
 		}
+		q.stamp(s.Labels)
 		_, err = q.secrets.Create(ctx, s, metav1.CreateOptions{})
 	} else {
 		if bytes.Equal(s.Data[releaseKey], data) {
 			return nil
 		}
+		q.stamp(s.Labels)
 		s.Data[releaseKey] = data
 		_, err = q.secrets.Update(ctx, s, metav1.UpdateOptions{})
 	}

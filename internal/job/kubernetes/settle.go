@@ -19,7 +19,7 @@ const (
 
 // Cleanup releases a completed run's credential before deleting its Secret.
 func (q *Runner) Cleanup(ctx context.Context, run job.Run, deadline time.Time) error {
-	job, err := observed(run)
+	job, err := q.observed(run)
 	if err != nil {
 		return err
 	}
@@ -42,13 +42,16 @@ func (q *Runner) Finished(ctx context.Context, name string) (job.Run, bool, erro
 	if err != nil {
 		return job.Run{}, false, fmt.Errorf("get Job %s: %w", name, err)
 	}
+	if err := q.checkJob(j); err != nil {
+		return job.Run{}, false, err
+	}
 	run := describe(j)
 	return run, run.State == queue.Finished && !run.Settled, nil
 }
 
 // Settle keeps a failed cleanup reachable without replaying a rerun.
 func (q *Runner) Settle(ctx context.Context, run job.Run, pending bool) (bool, error) {
-	job, err := observed(run)
+	job, err := q.observed(run)
 	if err != nil {
 		return false, err
 	}

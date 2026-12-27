@@ -19,6 +19,9 @@ func (q *Runner) readToken(ctx context.Context, job *batchv1.Job) (*corev1.Secre
 	if err != nil {
 		return nil, err
 	}
+	if !q.matches(secret.Labels) {
+		return nil, errForeign
+	}
 	if secret.Labels[labelManagedBy] != managedBy || len(secret.OwnerReferences) != 1 {
 		return nil, fmt.Errorf("unexpected Secret %s", job.Name)
 	}
@@ -68,7 +71,7 @@ func (q *Runner) replaceToken(ctx context.Context, job *batchv1.Job, secret *cor
 
 // Drop fences a missing repository before handing back any stored credential.
 func (q *Runner) Drop(ctx context.Context, run jobs.Run) error {
-	job, err := observed(run)
+	job, err := q.observed(run)
 	if err != nil {
 		return err
 	}
