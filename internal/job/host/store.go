@@ -42,6 +42,9 @@ type Store struct {
 	state, leader os.FileInfo
 }
 
+// ID identifies one installation across processes and restarts.
+func (s *Store) ID() string { return s.id.ID }
+
 func prepare(path string) error {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
 		return ErrUnsafe

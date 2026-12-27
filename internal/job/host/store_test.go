@@ -38,6 +38,9 @@ func TestIdentity(t *testing.T) {
 	path := directory(t)
 	s := open(t, path)
 	must(t, open(t, path).Check(t.Context()))
+	if s.ID() == "" || s.ID() != open(t, path).ID() || s.ID() == open(t, directory(t)).ID() {
+		t.Fatal("unstable or reused installation identity")
+	}
 	if _, err := host.Open(t.Context(), path, "docker"); err == nil {
 		t.Fatal("changed backend")
 	}
