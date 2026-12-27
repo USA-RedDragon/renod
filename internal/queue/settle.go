@@ -40,15 +40,15 @@ func (q *Queue) settle(ctx context.Context, name string) error {
 			return err
 		}
 	}
-	patch := map[string]any{"metadata": map[string]any{"resourceVersion": job.ResourceVersion, "annotations": map[string]string{annotationSettled: annotationOn}}}
+	var spec map[string]any
 	if value := job.Annotations[annotationTTL]; value != "" {
 		ttl, err := strconv.ParseInt(value, 10, 32)
 		if err != nil {
 			return fmt.Errorf("parse TTL of Job %s: %w", name, err)
 		}
-		patch["spec"] = map[string]any{"ttlSecondsAfterFinished": ttl}
+		spec = map[string]any{"ttlSecondsAfterFinished": ttl}
 	}
-	if _, err := q.patch(ctx, name, patch); err != nil {
+	if _, err := q.patch(ctx, job, map[string]string{annotationSettled: annotationOn}, spec); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil
 		}

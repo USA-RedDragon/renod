@@ -11,6 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	batchv1 "k8s.io/api/batch/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/validate/content"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -46,7 +47,7 @@ func (c *interleavingClient) Patch(ctx context.Context, name string, pt types.Pa
 	if err := json.Unmarshal(data, &patch); err != nil {
 		return nil, err
 	}
-	current, err := c.JobInterface.Get(ctx, name, metav1.GetOptions{})
+	current, err := c.Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +88,7 @@ func TestIndependentEnqueue(t *testing.T) {
 				t.Errorf("invalid job name %q", job.Name)
 			}
 			for _, v := range job.Labels {
-				if len(validation.IsValidLabelValue(v)) != 0 {
+				if len(content.IsLabelValue(v)) != 0 {
 					t.Errorf("invalid label %q", v)
 				}
 			}
@@ -170,6 +171,7 @@ func TestCanceledLeaderDoesNotStart(t *testing.T) {
 		t.Error("successor failed to start job")
 	}
 }
+
 func TestHandoverDuringStart(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 1)

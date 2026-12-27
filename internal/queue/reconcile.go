@@ -51,16 +51,16 @@ func (q *Queue) start(ctx context.Context, job *batchv1.Job) error {
 
 func (q *Queue) resume(ctx context.Context, job *batchv1.Job, stored *corev1.Secret) error {
 	// Keep the TTL controller from deleting rerun requests during an outage.
-	metadata := map[string]any{"resourceVersion": job.ResourceVersion}
+	annotations := map[string]string{}
 	if ttl := job.Spec.TTLSecondsAfterFinished; ttl != nil {
-		metadata["annotations"] = map[string]string{annotationTTL: fmt.Sprint(*ttl)}
+		annotations[annotationTTL] = fmt.Sprint(*ttl)
 	}
-	patch := map[string]any{"metadata": metadata, "spec": map[string]any{"suspend": false, "ttlSecondsAfterFinished": nil}}
+	spec := map[string]any{"suspend": false, "ttlSecondsAfterFinished": nil}
 	for attempt := 0; ; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		updated, err := q.patch(ctx, job.Name, patch)
+		updated, err := q.patch(ctx, job, annotations, spec)
 		if err == nil {
 			q.recordStart(updated)
 			return nil
@@ -77,7 +77,7 @@ func (q *Queue) resume(ctx context.Context, job *batchv1.Job, stored *corev1.Sec
 		}
 		// The Job controller can add a Suspended condition while we mint the token.
 		if apierrors.IsConflict(err) && attempt == 0 {
-			metadata["resourceVersion"] = current.ResourceVersion
+			job = current
 			continue
 		}
 		return q.rejectedStart(ctx, stored, err)

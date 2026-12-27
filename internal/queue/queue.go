@@ -117,20 +117,24 @@ func (q *Queue) list(ctx context.Context, selector string) ([]batchv1.Job, error
 	return list.Items, nil
 }
 
-func (q *Queue) patch(ctx context.Context, name string, patch map[string]any) (*batchv1.Job, error) {
+func (q *Queue) patch(ctx context.Context, job *batchv1.Job, annotations map[string]string, spec map[string]any) (*batchv1.Job, error) {
+	patch := map[string]any{"metadata": map[string]any{"resourceVersion": job.ResourceVersion, "annotations": annotations}}
+	if spec != nil {
+		patch["spec"] = spec
+	}
 	data, err := json.Marshal(patch)
 	if err != nil {
 		return nil, err
 	}
-	updated, err := q.jobs.Patch(ctx, name, types.MergePatchType, data, metav1.PatchOptions{})
+	updated, err := q.jobs.Patch(ctx, job.Name, types.MergePatchType, data, metav1.PatchOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("patch Job %s: %w", name, err)
+		return nil, fmt.Errorf("patch Job %s: %w", job.Name, err)
 	}
 	return updated, nil
 }
 
 func (q *Queue) annotate(ctx context.Context, job *batchv1.Job, key, value string) error {
-	_, err := q.patch(ctx, job.Name, map[string]any{"metadata": map[string]any{"resourceVersion": job.ResourceVersion, "annotations": map[string]string{key: value}}})
+	_, err := q.patch(ctx, job, map[string]string{key: value}, nil)
 	return err
 }
 
@@ -177,7 +181,7 @@ func (q *Queue) enqueueLocked(ctx context.Context, repository string, trigger Tr
 			return "", err
 		}
 		outcome, err := q.tryEnqueue(ctx, repository, trigger, predecessor)
-		if attempt == attempts || !(apierrors.IsAlreadyExists(err) || apierrors.IsConflict(err) || apierrors.IsNotFound(err)) {
+		if attempt == attempts || (!apierrors.IsAlreadyExists(err) && !apierrors.IsConflict(err) && !apierrors.IsNotFound(err)) {
 			return outcome, err
 		}
 	}
