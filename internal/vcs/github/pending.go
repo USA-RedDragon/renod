@@ -31,7 +31,7 @@ func (c *Client) discard(ctx context.Context, credential vcs.Credential) {
 	if _, err := time.Parse(time.RFC3339Nano, credential.ExpiresBy); err != nil {
 		credential.ExpiresBy = time.Now().Add(tokenLifetime).UTC().Format(time.RFC3339Nano)
 	}
-	err := c.Release(ctx, credential)
+	err := c.release(ctx, credential, true)
 	if err == nil {
 		return
 	}

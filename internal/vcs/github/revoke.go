@@ -20,10 +20,13 @@ const (
 func (c *Client) RevokeToken(ctx context.Context, token string) error {
 	ctx, cancel := context.WithTimeout(ctx, revokeTimeout)
 	defer cancel()
-	return c.revoke(ctx, token)
+	return c.revoke(ctx, token, false)
 }
 
-func (c *Client) revoke(ctx context.Context, token string) error {
+func (c *Client) revoke(ctx context.Context, token string, transient bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := c.revocationPaused(token); err != nil {
 		return err
 	}
@@ -34,6 +37,7 @@ func (c *Client) revoke(ctx context.Context, token string) error {
 	resp, err := c.installationHTTP.Do(req)
 	if err != nil {
 		c.installationHTTP.observe(nil, false)
+		c.recordRevocationFailure(transient)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -45,7 +49,14 @@ func (c *Client) revoke(ctx context.Context, token string) error {
 	if resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusUnauthorized {
 		return nil
 	}
+	c.recordRevocationFailure(transient)
 	return &StatusError{Method: http.MethodDelete, Path: revocationPath, Status: resp.StatusCode, limited: limited}
+}
+
+func (c *Client) recordRevocationFailure(transient bool) {
+	if transient && c.metrics != nil {
+		c.metrics.RecordTransientCredentialReleaseFailure()
+	}
 }
 
 func (c *Client) pauseRevocation(token string, resp *http.Response) bool {

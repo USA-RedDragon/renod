@@ -25,19 +25,16 @@ func (c *Client) Acquire(ctx context.Context, repository string) (vcs.Credential
 
 // Release invalidates a stored credential unless it has already expired.
 func (c *Client) Release(ctx context.Context, credential vcs.Credential) error {
-	ctx, cancel := context.WithTimeout(ctx, revokeTimeout)
-	defer cancel()
-	return c.release(ctx, credential)
+	return c.release(ctx, credential, false)
 }
 
-func (c *Client) release(ctx context.Context, credential vcs.Credential) error {
+func (c *Client) release(ctx context.Context, credential vcs.Credential, transient bool) error {
+	ctx, cancel := context.WithTimeout(ctx, revokeTimeout)
+	defer cancel()
 	if credential.Value == "" || expiredCredential(credential) {
 		return nil
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return c.revoke(ctx, credential.Value)
+	return c.revoke(ctx, credential.Value, transient)
 }
 
 func expiredCredential(credential vcs.Credential) bool {

@@ -161,7 +161,7 @@ func (c *Client) attemptRevocations(ctx context.Context, entries []vcs.Credentia
 				if i >= len(entries) {
 					return
 				}
-				err := c.Release(ctx, entries[i])
+				err := c.release(ctx, entries[i], true)
 				var pause *revocationPauseError
 				paused := errors.As(err, &pause)
 				results[i] = retryResult{attempted: !paused, considered: !paused || !pause.shared, released: err == nil}
