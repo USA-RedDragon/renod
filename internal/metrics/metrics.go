@@ -7,6 +7,7 @@ import "github.com/prometheus/client_golang/prometheus"
 type Metrics struct {
 	RunsStarted       *prometheus.CounterVec
 	RunsFinished      *prometheus.CounterVec
+	Leader            prometheus.Gauge
 	Queued            prometheus.Gauge
 	Running           prometheus.Gauge
 	StartFailures     prometheus.Counter
@@ -31,6 +32,7 @@ func New(reg prometheus.Registerer) *Metrics {
 	m := &Metrics{
 		RunsStarted:       prometheus.NewCounterVec(counter("runs_started_total", "Renovate Jobs started, by trigger."), []string{"trigger"}),
 		RunsFinished:      prometheus.NewCounterVec(counter("runs_finished_total", "Renovate Jobs finished, by result."), []string{resultLabel}),
+		Leader:            prometheus.NewGauge(gauge("leader", "Whether this replica is leading the queue and sweeps.")),
 		Queued:            prometheus.NewGauge(gauge("jobs_queued", "Renovate Jobs waiting to start.")),
 		Running:           prometheus.NewGauge(gauge("jobs_running", "Renovate Jobs running.")),
 		StartFailures:     prometheus.NewCounter(counter("job_start_failures_total", "Failed attempts to start a queued Job.")),
@@ -39,7 +41,7 @@ func New(reg prometheus.Registerer) *Metrics {
 		Sweeps:            prometheus.NewCounterVec(counter("sweeps_total", "Sweeps of all repositories, by result."), []string{resultLabel}),
 		Repositories:      prometheus.NewGauge(gauge("repositories", "Repositories selected by the last sweep.")),
 	}
-	reg.MustRegister(m.RunsStarted, m.RunsFinished, m.Queued, m.Running, m.StartFailures,
+	reg.MustRegister(m.Leader, m.RunsStarted, m.RunsFinished, m.Queued, m.Running, m.StartFailures,
 		m.Deliveries, m.SignatureFailures, m.Sweeps, m.Repositories)
 	return m
 }

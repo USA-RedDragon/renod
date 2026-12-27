@@ -1,0 +1,84 @@
+// Package leader elects the replica that reconciles Jobs and runs sweeps.
+package leader
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"time"
+
+	"github.com/USA-RedDragon/renovate-server/internal/metrics"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/uuid"
+	coordination "k8s.io/client-go/kubernetes/typed/coordination/v1"
+	"k8s.io/client-go/tools/leaderelection"
+	"k8s.io/client-go/tools/leaderelection/resourcelock"
+	"k8s.io/client-go/util/retry"
+)
+
+// Run calls work for each term. Work must join its workers before returning.
+func Run(ctx context.Context, client coordination.LeasesGetter, namespace string, m *metrics.Metrics, work func(context.Context)) {
+	host, _ := os.Hostname()
+	lock := &resourcelock.LeaseLock{
+		LeaseMeta:  metav1.ObjectMeta{Name: "renovate-server", Namespace: namespace},
+		Client:     client,
+		LockConfig: resourcelock.ResourceLockConfig{Identity: host + "_" + string(uuid.NewUUID())},
+	}
+	for ctx.Err() == nil {
+		runTerm(ctx, lock, m, work)
+		if ctx.Err() != nil {
+			release(ctx, lock)
+			return
+		}
+		slog.Warn("Lost leadership, rejoining election")
+	}
+}
+
+func runTerm(ctx context.Context, lock *resourcelock.LeaseLock, m *metrics.Metrics, work func(context.Context)) {
+	// client-go starts the callback asynchronously and ReleaseOnCancel can
+	// release even before its context is canceled. Join the work ourselves.
+	term, cancel := context.WithCancel(ctx)
+	defer cancel()
+	started := make(chan struct{})
+	stopped := make(chan struct{})
+	go leaderelection.RunOrDie(ctx, leaderelection.LeaderElectionConfig{
+		Lock:          lock,
+		LeaseDuration: 15 * time.Second,
+		RenewDeadline: 10 * time.Second,
+		RetryPeriod:   time.Second,
+		Callbacks: leaderelection.LeaderCallbacks{
+			OnStartedLeading: func(context.Context) { close(started) },
+			OnStoppedLeading: func() { cancel(); close(stopped) },
+		},
+	})
+	select {
+	case <-started:
+		if term.Err() == nil {
+			m.Leader.Set(1)
+			work(term)
+			m.Queued.Set(0)
+			m.Running.Set(0)
+			m.Leader.Set(0)
+		}
+		<-stopped
+	case <-stopped:
+	}
+}
+
+func release(ctx context.Context, lock *resourcelock.LeaseLock) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		record, _, err := lock.Get(ctx)
+		if err != nil || record.HolderIdentity != lock.Identity() {
+			return err
+		}
+		record.HolderIdentity = ""
+		record.LeaseDurationSeconds = 1
+		record.RenewTime = metav1.Now()
+		return lock.Update(ctx, *record)
+	})
+	if err != nil {
+		slog.Warn("Failed to release leader lease", "error", err)
+	}
+}
