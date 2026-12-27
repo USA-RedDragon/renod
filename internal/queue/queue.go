@@ -48,9 +48,11 @@ const (
 	Rerun Outcome = "rerun after the current run"
 )
 
-// TokenSource creates the GitHub token of a run.
+// TokenSource creates and revokes the GitHub token of a run.
 type TokenSource interface {
 	RepositoryToken(ctx context.Context, fullName string) (string, error)
+	RevokeToken(ctx context.Context, token string) error
+	DiscardToken(ctx context.Context, token string)
 }
 
 // Queue queues and starts Renovate Jobs.

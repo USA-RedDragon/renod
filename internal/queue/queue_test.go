@@ -24,9 +24,11 @@ const (
 )
 
 type tokens struct {
-	mu     sync.Mutex
-	errs   map[string]error
-	minted []string
+	mu        sync.Mutex
+	errs      map[string]error
+	minted    []string
+	revoked   []string
+	revokeErr error
 }
 
 func (s *tokens) RepositoryToken(_ context.Context, name string) (string, error) {
@@ -37,6 +39,17 @@ func (s *tokens) RepositoryToken(_ context.Context, name string) (string, error)
 		return "", err
 	}
 	return "token-of-" + name, nil
+}
+
+func (s *tokens) RevokeToken(_ context.Context, token string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.revoked = append(s.revoked, token)
+	return s.revokeErr
+}
+
+func (s *tokens) DiscardToken(ctx context.Context, token string) {
+	_ = s.RevokeToken(ctx, token)
 }
 
 type env struct {

@@ -94,8 +94,8 @@ func TestRunLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if secret.StringData["token"] != "token-of-"+repo || len(secret.OwnerReferences) != 1 || secret.OwnerReferences[0].UID != job.UID || job.UID == "" {
-		t.Errorf("secret = %+v", secret)
+	if string(secret.Data["token"]) != "token-of-"+repo || len(secret.OwnerReferences) != 1 || secret.OwnerReferences[0].UID != job.UID || job.UID == "" {
+		t.Error("wrong token or Job owner")
 	}
 
 	e.finish(repo, batchv1.JobFailed)

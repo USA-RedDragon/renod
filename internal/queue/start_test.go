@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/USA-RedDragon/renovate-server/internal/github"
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
@@ -95,6 +96,9 @@ func TestRejectedStartRemovesSecret(t *testing.T) {
 	if err := e.queue.Reconcile(t.Context()); err == nil {
 		t.Fatal("expected failed start")
 	}
+	if len(e.tokens.revoked) != 1 || e.tokens.revoked[0] != "token-of-"+recoveryRepo {
+		t.Fatal("rejected token not revoked")
+	}
 	if _, err := e.client.CoreV1().Secrets(namespace).Get(t.Context(), job.Name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Errorf("token left after rejected start: %v", err)
 	}
@@ -106,7 +110,15 @@ func TestRefreshTokenAfterRestart(t *testing.T) {
 	e.enqueue(recoveryRepo, queue.TriggerManual, queue.Queued)
 	job := e.jobs(recoveryRepo)[0]
 	secrets := e.client.CoreV1().Secrets(namespace)
-	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: job.Name}, StringData: map[string]string{"token": "expired"}}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            job.Name,
+			ResourceVersion: "1",
+			Labels:          map[string]string{"app.kubernetes.io/managed-by": "renovate-server"},
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: job.Name, UID: job.UID}},
+		},
+		Data: map[string][]byte{"token": []byte("previous")},
+	}
 	if _, err := secrets.Create(t.Context(), secret, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +128,10 @@ func TestRefreshTokenAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.StringData["token"] != "token-of-"+recoveryRepo || e.running(recoveryRepo) != 1 {
+	if len(e.tokens.revoked) != 1 || e.tokens.revoked[0] != "previous" {
+		t.Fatal("superseded token not revoked")
+	}
+	if string(got.Data["token"]) != "token-of-"+recoveryRepo || e.running(recoveryRepo) != 1 {
 		t.Fatal("stale token not replaced")
 	}
 }
@@ -136,5 +151,60 @@ func TestPromotedStartMetric(t *testing.T) {
 	e.reconcile()
 	if testutil.ToFloat64(e.metrics.RunsStarted.WithLabelValues(string(queue.TriggerManual))) != 1 {
 		t.Error("counted promoted run as scheduled")
+	}
+}
+
+func TestAmbiguousStartKeepsTokenUntilFenced(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 1)
+	e.enqueue(recoveryRepo, queue.TriggerManual, queue.Queued)
+	first := true
+	e.client.PrependReactor("patch", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		if first {
+			first = false
+			return true, nil, io.ErrUnexpectedEOF
+		}
+		return true, nil, apierrors.NewConflict(a.GetResource().GroupResource(), "job", io.ErrUnexpectedEOF)
+	})
+	if err := e.queue.Reconcile(t.Context()); !errors.Is(err, io.ErrUnexpectedEOF) || len(e.tokens.revoked) != 0 {
+		t.Fatal("ambiguous start revoked")
+	}
+	job := e.jobs(recoveryRepo)[0]
+	e.restart(manifest, 1)
+	if err := e.queue.Reconcile(t.Context()); err == nil {
+		t.Fatal("late start not fenced")
+	}
+	if _, err := e.client.CoreV1().Secrets(namespace).Get(t.Context(), job.Name, metav1.GetOptions{}); err != nil {
+		t.Fatal("lost original Secret")
+	}
+	for _, a := range e.client.Actions() {
+		if a.Matches("update", "secrets") {
+			t.Fatal("overwrote a token while a late start could still succeed")
+		}
+	}
+}
+
+func TestUnstoredTokenRevoked(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 1)
+	e.enqueue(recoveryRepo, queue.TriggerManual, queue.Queued)
+	e.client.PrependReactor("create", "secrets", func(clienttesting.Action) (bool, runtime.Object, error) { return true, nil, errors.New("denied") })
+	if err := e.queue.Reconcile(t.Context()); err == nil || len(e.tokens.revoked) != 1 {
+		t.Fatal("unpublished token forgotten")
+	}
+}
+func TestAmbiguousStartThenInstallationRemoved(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 1)
+	e.enqueue(recoveryRepo, queue.TriggerManual, queue.Queued)
+	e.client.PrependReactor("patch", "jobs", func(clienttesting.Action) (bool, runtime.Object, error) { return true, nil, io.ErrUnexpectedEOF })
+	if err := e.queue.Reconcile(t.Context()); !errors.Is(err, io.ErrUnexpectedEOF) || len(e.tokens.revoked) != 0 {
+		t.Fatal("ambiguous start revoked")
+	}
+	e.tokens.errs[recoveryRepo] = github.ErrNotInstalled
+	e.restart(manifest, 1)
+	e.reconcile()
+	if len(e.tokens.revoked) != 1 || len(e.jobs(recoveryRepo)) != 0 {
+		t.Fatal("dropped Job left a token behind")
 	}
 }

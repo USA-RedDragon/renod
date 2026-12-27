@@ -30,6 +30,8 @@ const (
 	annotationQueuedAt   = "renovate-server/queued-at"
 	annotationRerun      = "renovate-server/rerun"
 	annotationSettled    = "renovate-server/settled"
+	annotationAttempt    = "renovate-server/start-attempt"
+	annotationExpiry     = "renovate-server/token-expires-by"
 	annotationTTL        = "renovate-server/ttl-seconds-after-finished"
 
 	// An installation token expires after an hour, so a longer run would fail.
@@ -141,13 +143,14 @@ func (t *Template) build(repository, name string, trigger Trigger, now time.Time
 func tokenSecret(job *batchv1.Job, token string) *corev1.Secret {
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:   job.Name,
-			Labels: map[string]string{labelManagedBy: managedBy},
+			Name:        job.Name,
+			Annotations: map[string]string{annotationExpiry: time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)},
+			Labels:      map[string]string{labelManagedBy: managedBy},
 			OwnerReferences: []metav1.OwnerReference{
 				{APIVersion: "batch/v1", Kind: "Job", Name: job.Name, UID: job.UID},
 			},
 		},
-		StringData: map[string]string{tokenKey: token},
+		Data: map[string][]byte{tokenKey: []byte(token)},
 	}
 }
 

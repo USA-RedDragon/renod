@@ -20,8 +20,9 @@ import (
 )
 
 const (
-	startBackoff = time.Minute
-	startTimeout = 3 * time.Second
+	startBackoff  = time.Minute
+	startTimeout  = 3 * time.Second
+	cleanupBudget = 3 * time.Second
 )
 
 var errStartUnknown = errors.New("job start could not be confirmed")
@@ -29,27 +30,31 @@ var errStartUnknown = errors.New("job start could not be confirmed")
 func (q *Queue) start(ctx context.Context, job *batchv1.Job) error {
 	repository := job.Annotations[annotationRepository]
 	token, err := q.tokens.RepositoryToken(ctx, repository)
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
 	if errors.Is(err, github.ErrNotInstalled) {
-		slog.Warn("Dropped a run: the GitHub App cannot access the repository", "repository", repository)
-		policy := metav1.DeletePropagationBackground
-		if err := q.jobs.Delete(ctx, job.Name, metav1.DeleteOptions{PropagationPolicy: &policy, Preconditions: &metav1.Preconditions{UID: &job.UID, ResourceVersion: &job.ResourceVersion}}); err != nil && !apierrors.IsNotFound(err) {
-			return fmt.Errorf("delete Job %s: %w", job.Name, err)
+		if dropErr := q.dropJob(ctx, job); dropErr != nil {
+			return dropErr
 		}
+		slog.Warn("Dropped a run: the GitHub App cannot access the repository", "repository", repository)
 		return err
 	}
 	if err != nil {
 		return fmt.Errorf("create the token of %s: %w", repository, err)
 	}
+	if ctx.Err() != nil {
+		q.tokens.DiscardToken(ctx, token)
+		return ctx.Err()
+	}
 	secret := tokenSecret(job, token)
 	stored, err := q.secrets.Create(ctx, secret, metav1.CreateOptions{})
 	if apierrors.IsAlreadyExists(err) {
-		stored, err = q.secrets.Update(ctx, secret, metav1.UpdateOptions{})
+		stored, err = q.replaceToken(ctx, job, secret)
 	}
 	if err != nil {
-		return fmt.Errorf("store the token of Job %s: %w", job.Name, err)
+		q.tokens.DiscardToken(ctx, token)
+		if errors.Is(err, errStartUnknown) {
+			return errStartUnknown
+		}
+		return fmt.Errorf("could not store the token of Job %s", job.Name)
 	}
 	return q.resume(ctx, job, stored)
 }
@@ -82,6 +87,9 @@ func (q *Queue) resume(ctx context.Context, job *batchv1.Job, stored *corev1.Sec
 			}
 			return nil
 		}
+		if current.Annotations[annotationAttempt] != job.Annotations[annotationAttempt] {
+			return errors.Join(errStartUnknown, err)
+		}
 		// The Job controller can add a Suspended condition while we mint the token.
 		if apierrors.IsConflict(err) && attempt == 0 {
 			job = current
@@ -97,11 +105,7 @@ func (q *Queue) rejectedStart(ctx context.Context, stored *corev1.Secret, err er
 	if !apierrors.IsForbidden(err) && !apierrors.IsInvalid(err) && !apierrors.IsUnauthorized(err) && !apierrors.IsConflict(err) {
 		return errors.Join(errStartUnknown, err)
 	}
-	opts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &stored.UID, ResourceVersion: &stored.ResourceVersion}}
-	if cleanup := q.secrets.Delete(ctx, stored.Name, opts); cleanup != nil && !apierrors.IsNotFound(cleanup) {
-		return errors.Join(err, fmt.Errorf("delete Secret %s: %w", stored.Name, cleanup))
-	}
-	return err
+	return errors.Join(err, q.removeToken(ctx, stored, time.Now().Add(cleanupBudget)))
 }
 
 func (q *Queue) recordStart(job *batchv1.Job) {
