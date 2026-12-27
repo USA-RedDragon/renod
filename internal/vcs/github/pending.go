@@ -106,7 +106,7 @@ func (c *Client) RetryRevocations(ctx context.Context) {
 	defer cancel()
 	var add, remove []vcs.Credential
 	for cred, local := range pending {
-		if c.Release(retry, cred) == nil {
+		if c.release(retry, cred) == nil {
 			remove = append(remove, cred)
 		} else if local {
 			add = append(add, cred)

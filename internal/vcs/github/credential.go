@@ -25,6 +25,12 @@ func (c *Client) Acquire(ctx context.Context, repository string) (vcs.Credential
 
 // Release invalidates a stored credential unless it has already expired.
 func (c *Client) Release(ctx context.Context, credential vcs.Credential) error {
+	ctx, cancel := context.WithTimeout(ctx, revokeTimeout)
+	defer cancel()
+	return c.release(ctx, credential)
+}
+
+func (c *Client) release(ctx context.Context, credential vcs.Credential) error {
 	expires, _ := time.Parse(time.RFC3339Nano, credential.ExpiresBy)
 	if credential.Value == "" || (!expires.IsZero() && !time.Now().Before(expires)) {
 		return nil
@@ -32,7 +38,7 @@ func (c *Client) Release(ctx context.Context, credential vcs.Credential) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return c.RevokeToken(ctx, credential.Value)
+	return c.revoke(ctx, credential.Value)
 }
 
 // Discard takes responsibility for a credential no longer held by the runner.
