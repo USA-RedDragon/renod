@@ -45,7 +45,7 @@ func (c *Client) installationIDs(ctx context.Context) ([]int64, error) {
 			ID          int64      `json:"id"`
 			SuspendedAt *time.Time `json:"suspended_at"`
 		}
-		resp, err := c.do(ctx, http.MethodGet, target, jwt, nil, &batch)
+		resp, err := do(ctx, c.http, http.MethodGet, target, jwt, nil, &batch)
 		if err != nil {
 			return ids, err
 		}
@@ -73,23 +73,40 @@ func (c *Client) InstallationRepositories(ctx context.Context, id int64) ([]Repo
 	if err != nil {
 		return nil, err
 	}
+	defer c.DiscardToken(ctx, token)
 	var repos []Repository
 	seen := make(map[string]struct{})
 	for target := c.endpoint + fmt.Sprintf("/installation/repositories?per_page=%d&page=1", pageSize); target != ""; {
 		var batch struct {
 			Repositories []Repository `json:"repositories"`
 		}
-		resp, err := c.do(ctx, http.MethodGet, target, token, nil, &batch)
+		resp, err := do(ctx, c.installationHTTP, http.MethodGet, target, token, nil, &batch)
 		if err != nil {
-			return repos, err
+			return repos, repositoryListError(ctx, err, token)
 		}
 		repos = append(repos, batch.Repositories...)
 		target, err = nextPage(resp, seen)
 		if err != nil {
-			return repos, err
+			return repos, errors.New("invalid repository pagination link")
 		}
 	}
 	return repos, nil
+}
+
+func repositoryListError(ctx context.Context, err error, token string) error {
+	var status *StatusError
+	if errors.As(err, &status) {
+		status.Body = ""
+		status.RetryAfter = ""
+		if strings.Contains(status.Path, token) {
+			status.Path = "/installation/repositories"
+		}
+		return status
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return errors.New("could not fetch installation repositories")
 }
 
 func nextPage(resp *http.Response, seen map[string]struct{}) (string, error) {

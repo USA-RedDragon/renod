@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -69,10 +70,14 @@ type Repository struct {
 
 // Client calls the API as a GitHub App.
 type Client struct {
-	endpoint string
-	appID    int64
-	key      *rsa.PrivateKey
-	http     *http.Client
+	endpoint         string
+	appID            int64
+	key              *rsa.PrivateKey
+	http             *http.Client
+	installationHTTP *http.Client
+
+	revokeMu sync.Mutex
+	pending  map[string]time.Time
 }
 
 // New returns a client for the App with the given ID and PEM private key.
@@ -94,11 +99,17 @@ func New(endpoint string, appID int64, privateKey string, client *http.Client) (
 		}
 		return nil
 	}
+	installationHTTP := *client
+	installationHTTP.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
 	return &Client{
-		endpoint: strings.TrimRight(endpoint, "/"),
-		appID:    appID,
-		key:      key,
-		http:     &clientCopy,
+		endpoint:         strings.TrimRight(endpoint, "/"),
+		appID:            appID,
+		key:              key,
+		http:             &clientCopy,
+		installationHTTP: &installationHTTP,
+		pending:          make(map[string]time.Time),
 	}, nil
 }
 
@@ -145,15 +156,7 @@ func (c *Client) jwt() (string, error) {
 	return unsigned + "." + enc.EncodeToString(sig), nil
 }
 
-func (c *Client) do(ctx context.Context, method, target, token string, in, out any) (*http.Response, error) {
-	var body io.Reader
-	if in != nil {
-		data, err := json.Marshal(in)
-		if err != nil {
-			return nil, err
-		}
-		body = bytes.NewReader(data)
-	}
+func newRequest(ctx context.Context, method, target, token string, body io.Reader) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
 		return nil, err
@@ -162,8 +165,24 @@ func (c *Client) do(ctx context.Context, method, target, token string, in, out a
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("User-Agent", "renovate-server")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	return req, nil
+}
+
+func do(ctx context.Context, client *http.Client, method, target, token string, in, out any) (*http.Response, error) {
+	var body io.Reader
+	if in != nil {
+		data, err := json.Marshal(in)
+		if err != nil {
+			return nil, err
+		}
+		body = bytes.NewReader(data)
+	}
+	req, err := newRequest(ctx, method, target, token, body)
+	if err != nil {
+		return nil, err
+	}
 	path := req.URL.RequestURI()
-	resp, err := c.http.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +210,7 @@ func (c *Client) installationToken(ctx context.Context, jwt string, id int64, in
 		Token string `json:"token"`
 	}
 	path := fmt.Sprintf("/app/installations/%d/access_tokens", id)
-	if _, err := c.do(ctx, http.MethodPost, c.endpoint+path, jwt, in, &out); err != nil {
+	if _, err := do(ctx, c.http, http.MethodPost, c.endpoint+path, jwt, in, &out); err != nil {
 		return "", err
 	}
 	return out.Token, nil
@@ -209,7 +228,7 @@ func (c *Client) RepositoryToken(ctx context.Context, fullName string) (string, 
 		ID int64 `json:"id"`
 	}
 	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name) + "/installation"
-	if _, err := c.do(ctx, http.MethodGet, c.endpoint+path, jwt, nil, &installation); err != nil {
+	if _, err := do(ctx, c.http, http.MethodGet, c.endpoint+path, jwt, nil, &installation); err != nil {
 		var status *StatusError
 		if errors.As(err, &status) && status.Status == http.StatusNotFound {
 			return "", fmt.Errorf("%w: %s", ErrNotInstalled, fullName)

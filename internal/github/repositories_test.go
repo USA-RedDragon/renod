@@ -94,6 +94,8 @@ func TestRepositoriesRetainsSuccessfulPages(t *testing.T) {
 					fmt.Fprint(w, `[{"id":7}]`)
 				case "/app/installations/7/access_tokens":
 					fmt.Fprint(w, `{"token":"metadata-token"}`)
+				case revokePath:
+					w.WriteHeader(http.StatusNoContent)
 				case "/installation/repositories":
 					fmt.Fprint(w, `{"repositories":[{"id":58,"full_name":"example-org/alice"}]}`)
 				default:

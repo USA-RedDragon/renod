@@ -173,9 +173,20 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 
 	ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
+	var background sync.WaitGroup
+	background.Go(func() {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				gh.RetryRevocations(ctx)
+			}
+		}
+	})
+	background.Go(func() {
 		leader.Run(ctx, q.client.CoordinationV1(), q.namespace, m, func(term context.Context) {
 			var workers sync.WaitGroup
 			if cfg.Schedule.Enabled {
@@ -189,10 +200,10 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 			})
 			workers.Wait()
 		})
-	}()
+	})
 	err = srv.Run(ctx, 5*time.Second, 10*time.Second)
 	stop()
-	<-done
+	background.Wait()
 	slog.Info("Stopped")
 	return err
 }
