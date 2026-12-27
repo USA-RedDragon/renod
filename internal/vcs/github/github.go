@@ -92,6 +92,7 @@ type Client struct {
 
 	mints       chan struct{}
 	mintWorkers sync.WaitGroup
+	draining    bool
 	revokeMu    sync.Mutex
 	pending     map[string]time.Time
 }
@@ -260,8 +261,22 @@ func (c *Client) installationToken(ctx context.Context, jwt string, id int64, in
 	}
 }
 
-// Drain waits for outstanding mints after all producers stop, then makes a final cleanup pass.
+func (c *Client) begin() bool {
+	c.revokeMu.Lock()
+	defer c.revokeMu.Unlock()
+	if c.draining {
+		return false
+	}
+	c.mintWorkers.Add(1)
+	return true
+}
+
+// Drain stops admission, joins token users and late responses, then retries cleanup.
+// The job controller must be stopped first, since it takes ownership after Acquire.
 func (c *Client) Drain(ctx context.Context) {
+	c.revokeMu.Lock()
+	c.draining = true
+	c.revokeMu.Unlock()
 	c.mintWorkers.Wait()
 	c.RetryRevocations(ctx)
 }
@@ -280,6 +295,10 @@ func (c *Client) mint(ctx context.Context, jwt string, id int64, in tokenRequest
 // RepositoryToken returns an installation token that can access only the
 // repository with the given owner/name. GitHub expires it after an hour.
 func (c *Client) RepositoryToken(ctx context.Context, fullName string) (string, error) {
+	if !c.begin() {
+		return "", context.Canceled
+	}
+	defer c.mintWorkers.Done()
 	owner, name, _ := strings.Cut(fullName, "/")
 	jwt, err := c.jwt()
 	if err != nil {

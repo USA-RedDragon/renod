@@ -25,7 +25,13 @@ func TestCancelDuringMint(t *testing.T) {
 					case http.MethodGet:
 						fmt.Fprint(w, `{"id":42}`)
 					case http.MethodPost:
-						close(started)
+						select {
+						case <-started:
+							t.Error("unexpected second POST")
+							return nil, context.Canceled
+						default:
+							close(started)
+						}
 						select {
 						case <-r.Context().Done():
 							return nil, r.Context().Err()
@@ -64,8 +70,19 @@ func TestCancelDuringMint(t *testing.T) {
 				case <-time.After(time.Millisecond):
 					t.Error("cancellation waited for GitHub")
 				}
-				close(release)
+				drained := make(chan struct{})
+				go func() { c.Drain(t.Context()); close(drained) }()
 				synctest.Wait()
+				select {
+				case <-drained:
+					t.Error("drain returned during POST")
+				default:
+				}
+				close(release)
+				<-drained
+				if _, err := c.InstallationRepositories(t.Context(), 42); !errors.Is(err, context.Canceled) {
+					t.Error("mint accepted after drain")
+				}
 				if revoked != 1 {
 					t.Errorf("revocations = %d, want one", revoked)
 				}

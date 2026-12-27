@@ -69,6 +69,10 @@ func (c *Client) installationIDs(ctx context.Context) ([]int64, error) {
 // InstallationRepositories lists the repositories accessible to one installation.
 // It may return repositories from successful pages together with an error.
 func (c *Client) InstallationRepositories(ctx context.Context, id int64) ([]Repository, error) {
+	if !c.begin() {
+		return nil, context.Canceled
+	}
+	defer c.mintWorkers.Done()
 	jwt, err := c.jwt()
 	if err != nil {
 		return nil, err

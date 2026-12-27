@@ -33,6 +33,10 @@ func (c *Client) AppBotID(ctx context.Context, installationID int64) (int64, err
 }
 
 func (c *Client) lookupBotID(ctx context.Context, installationID int64) (int64, error) {
+	if !c.begin() {
+		return 0, context.Canceled
+	}
+	defer c.mintWorkers.Done()
 	if installationID <= 0 {
 		return 0, errors.New("missing installation ID for App bot lookup")
 	}
