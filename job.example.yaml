@@ -27,27 +27,30 @@ spec:
               const { randomUUID } = require('node:crypto');
               const fs = require('node:fs');
               const { tmpdir, constants } = require('node:os');
-              const { join } = require('node:path');
+              const { join, relative } = require('node:path');
 
               const env = { ...process.env };
+              const normalized = (path) => path === path.toLowerCase().trim();
               let directory;
               let log;
               try {
                 const candidate = join(tmpdir(), 'renovate-worker-' + randomUUID());
+                const file = join(candidate, 'worker.jsonl');
                 // Renovate lowercases LOG_FILE, including the path.
-                if (candidate === candidate.toLowerCase().trim()) {
+                const logPath = normalized(file) ? file : relative(process.cwd(), file);
+                if (normalized(logPath)) {
                   fs.mkdirSync(candidate, { mode: 0o700 });
                   directory = candidate;
-                  const file = join(directory, 'worker.jsonl');
                   fs.writeFileSync(file, '', { flag: 'wx', mode: 0o600 });
                   log = file;
-                  env.RENOVATE_LOG_FILE = log;
+                  env.RENOVATE_LOG_FILE = logPath;
                   env.RENOVATE_LOG_FILE_FORMAT = 'json';
                   env.RENOVATE_LOG_FILE_LEVEL = 'info';
                 }
               } catch {
                 // If the private log is unavailable, keep Renovate's own exit status.
               }
+              if (!log) console.error('renovate-server: private log unavailable; rate-limit retries disabled for this run');
 
               function rateLimited() {
                 if (!log || !env.RENOVATE_REPOSITORIES) return false;
@@ -67,12 +70,13 @@ spec:
                   finished.result === 'rate-limit-exceeded' && finished.exitCode === 4;
               }
 
-              // Keep Renovate in its own group so dumb-init does not deliver signals twice.
-              const worker = spawn('renovate', [], { env, stdio: 'inherit', detached: true });
+              // The local runner already owns the process group and its deadline.
+              const inheritedGroup = process.argv[1] === '--inherit-worker-group';
+              const worker = spawn('renovate', [], { env, stdio: 'inherit', detached: !inheritedGroup });
               let interrupted = false;
               const handlers = new Map(['SIGTERM', 'SIGINT'].map((signal) => [signal, () => {
                 interrupted = true;
-                if (worker.pid) {
+                if (!inheritedGroup && worker.pid) {
                   try { process.kill(-worker.pid, signal); } catch (error) {
                     if (error.code !== 'ESRCH') throw error;
                   }

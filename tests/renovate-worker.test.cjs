@@ -51,18 +51,28 @@ if (signal) {
 `;
 
 function fixture(t, scenario, repository = repo) {
-  const root = path.join(os.tmpdir(), `renovate-worker-test-${randomUUID()}`);
+  const prefix = scenario.uppercase ? 'Renovate-Worker-Test-' : 'renovate-worker-test-';
+  const root = path.join(os.tmpdir(), prefix + randomUUID());
   fs.mkdirSync(root, { mode: 0o700 });
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.writeFileSync(path.join(root, 'renovate'), worker, { mode: 0o700 });
+  const split = scenario.uppercase === 'attempt' || scenario.uppercase === 'unavoidable';
+  const cwd = split ? path.join(root, 'work') : root;
+  const temp = split ? path.join(root, scenario.uppercase === 'unavoidable' ? 'Tmp' : 'tmp') : root;
+  if (split) {
+    fs.mkdirSync(cwd);
+    fs.mkdirSync(temp);
+  }
   return {
     root,
+    temp,
     options: {
+      cwd,
       env: {
         ...process.env,
         ...Object.fromEntries(env.map(({ name, value }) => [name, value])),
         PATH: root + path.delimiter + process.env.PATH,
-        TMPDIR: root,
+        TMPDIR: temp,
         RENOVATE_REPOSITORIES: repository,
         LOG_FILE: '',
         EXAMPLE_SCENARIO: JSON.stringify(scenario),
@@ -72,11 +82,11 @@ function fixture(t, scenario, repository = repo) {
 }
 
 function run(t, scenario, repository) {
-  const { root, options } = fixture(t, scenario, repository);
+  const { root, temp, options } = fixture(t, scenario, repository);
   const result = spawnSync(argv[0], argv.slice(1), { ...options, encoding: 'utf8', timeout: 5000 });
   assert.ifError(result.error);
   assert.equal(result.signal, null);
-  assert.deepEqual(fs.readdirSync(root), ['renovate'], 'remove the private log directory');
+  assert.deepEqual(fs.readdirSync(temp), root === temp ? ['renovate'] : [], 'remove the private log directory');
   return result;
 }
 
@@ -88,6 +98,18 @@ test('maps exactly one terminal rate-limit record for the expected repository', 
   assert.equal(result.status, 75);
   assert.equal(result.stdout, '{"msg":"stdout from Renovate"}\n');
   assert.equal(result.stderr, 'stderr from Renovate\n');
+});
+
+for (const uppercase of ['parent', 'attempt']) {
+  test(`classifies using a relative log path with uppercase ${uppercase}`, (t) => {
+    assert.equal(run(t, { uppercase, exit: 4, privateLog: line(finished) }).status, 75);
+  });
+}
+
+test('warns once and preserves exit 4 when the relative path needs uppercase', (t) => {
+  const result = run(t, { uppercase: 'unavoidable', exit: 4, privateLog: line(finished) });
+  assert.equal(result.status, 4);
+  assert.equal(result.stderr.match(/rate-limit retries disabled/g)?.length, 1);
 });
 
 for (const code of [0, 1, 2, 3, 5, 6, 7, 8]) {
@@ -119,13 +141,15 @@ for (const [name, privateLog, stdout, repository] of [
   });
 }
 
-for (const signal of ['SIGTERM', 'SIGINT']) {
-  test(`forwards ${signal} to the worker process group and preserves signal exit`, async (t) => {
+for (const [signal, group] of [['SIGTERM', false], ['SIGINT', false], ['SIGTERM', true], ['SIGINT', true]]) {
+  test(group ? `inherits the local supervisor's group for ${signal}` : `forwards ${signal} to the worker process group and preserves signal exit`, async (t) => {
     const { root, options } = fixture(t, { signal, privateLog: line(finished) });
-    const child = spawn(argv[0], argv.slice(1), { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+    const cmd = group ? [...args, '--', '--inherit-worker-group'] : argv;
+    const child = spawn(cmd[0], cmd.slice(1), { ...options, detached: group, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     let delivered = false;
+    let workerGroup;
     const getPid = (label) => Number(stdout.match(new RegExp(`^${label} (\\d+)$`, 'm'))?.[1]);
     const watchdog = setTimeout(() => {
       for (const pid of [getPid('ready'), getPid('worker'), child.pid]) {
@@ -142,13 +166,18 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
       stdout += data;
       if (!delivered && getPid('ready') && getPid('worker')) {
         delivered = true;
-        child.kill(signal);
+        if (group) {
+          workerGroup = Number(execFileSync('ps', ['-o', 'pgid=', '-p', String(getPid('worker'))], { encoding: 'utf8' }).trim());
+        }
+        if (workerGroup === child.pid) process.kill(-child.pid, signal);
+        else child.kill(signal);
       }
     });
-    const expected = entrypoint ? [128 + os.constants.signals[signal], null] : [null, signal];
+    const expected = !group && entrypoint ? [128 + os.constants.signals[signal], null] : [null, signal];
     assert.deepEqual(await once(child, 'close'), expected, stderr);
     const deliveries = stderr.split('\n').filter((message) => message === `worker received ${signal}`);
     assert.deepEqual(deliveries, [`worker received ${signal}`]);
+    if (group) assert.equal(workerGroup, child.pid, 'worker escaped the supervisor group');
     for (const pid of [getPid('ready'), getPid('worker')]) {
       assert.ok(pid);
       assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
