@@ -11,23 +11,38 @@ import (
 const (
 	RunnerKubernetes = "kubernetes"
 	RunnerLocal      = "local"
+	RunnerDocker     = "docker"
 )
 
 func (j Jobs) validate() error {
+	defaults := Docker{Socket: "/var/run/docker.sock", Memory: "12Gi", TmpSize: "2Gi"}
+	if j.Runner != RunnerDocker && j.Docker != defaults && j.Docker != (Docker{}) {
+		return errors.New("jobs.docker settings require jobs.runner=docker")
+	}
 	switch j.Runner {
 	case RunnerKubernetes:
-		if j.StateDir != "" || j.Deadline != nil || j.Retention != 0 || len(j.Env) > 0 || j.WorkerConfig != "" || !slices.Equal(j.Command, []string{"renovate"}) {
-			return errors.New("local worker settings require jobs.runner=local")
+		if j.hasHostSettings() {
+			return errors.New("host worker settings require jobs.runner=local or docker")
 		}
 		return nil
-	case RunnerLocal:
-		return j.validateLocal()
+	case RunnerLocal, RunnerDocker:
+		if err := j.validateHost(); err != nil {
+			return err
+		}
+		if j.Runner == RunnerDocker {
+			return j.Docker.validate()
+		}
+		return nil
 	default:
-		return errors.New("jobs.runner must be kubernetes or local")
+		return errors.New("jobs.runner must be kubernetes, local or docker")
 	}
 }
 
-func (j Jobs) validateLocal() error {
+func (j Jobs) hasHostSettings() bool {
+	return j.StateDir != "" || j.Deadline != nil || j.Retention != 0 || len(j.Env) > 0 || j.WorkerConfig != "" || !slices.Equal(j.Command, []string{"renovate"})
+}
+
+func (j Jobs) validateHost() error {
 	if j.Template != "job.yaml" {
 		return errors.New("jobs.template is a Kubernetes setting")
 	}

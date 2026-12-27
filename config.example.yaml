@@ -65,20 +65,36 @@ schedule:
   interval: "1h"
 # Renovate Jobs
 jobs:
-  # Execution backend: kubernetes or local (trusted repositories only)
+  # Execution backend: kubernetes, docker or local (trusted repositories only)
   runner: "kubernetes"
-  # Local only: absolute path to a private persistent queue directory on this host
+  # Docker worker settings
+  docker:
+    # Absolute path to the local Docker Engine Unix socket
+    socket: "/var/run/docker.sock"
+    # Preloaded worker image: registry/path@sha256:digest or full local sha256:ID. Never pulled
+    # image: ""
+    # Name of a precreated, dedicated worker network
+    # network: ""
+    # Container memory limit in whole Mi or Gi
+    memory: "12Gi"
+    # Worker tmpfs limit in whole Mi or Gi, below the memory limit
+    tmp-size: "2Gi"
+    # CPU quota in thousandths of a core (0 sets no quota)
+    cpu-millis: 0
+    # Process limit (0 uses the engine default)
+    pids-limit: 0
+  # Local and Docker: absolute path to a private persistent queue directory on this host
   # state-dir: ""
-  # Local only: positive run deadline up to the platform token lifetime (default one hour)
+  # Local and Docker: positive run deadline up to the platform token lifetime (default one hour)
   # deadline: "0s"
-  # Local only: keep settled runs and worker logs for this long after completion
+  # Local and Docker: keep settled runs and worker logs for this long after completion
   retention: "0s"
-  # Local only: renovate or an absolute executable, followed by literal arguments
+  # Local and Docker: renovate or an absolute executable, followed by literal arguments
   command: ["renovate"]
-  # Local only, file only: nonsecret LOG_LEVEL, LOG_FORMAT, RENOVATE_DRY_RUN or RENOVATE_BINARY_SOURCE literals
+  # Local and Docker, file only: nonsecret LOG_LEVEL, LOG_FORMAT, RENOVATE_DRY_RUN or RENOVATE_BINARY_SOURCE literals
   # env:
   #   example: ""
-  # Local only: absolute path to a trusted standalone Renovate configuration, not the server configuration
+  # Local and Docker: absolute path to a trusted standalone Renovate configuration, not the server configuration
   # worker-config: ""
   # Path of the Kubernetes Job manifest that each run is made from
   template: "job.yaml"

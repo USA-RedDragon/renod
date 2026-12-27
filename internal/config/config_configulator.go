@@ -54,8 +54,19 @@ type scheduleShadow struct {
 	Interval *impl.Duration `json:"interval" toml:"interval" yaml:"interval"`
 }
 
+type dockerShadow struct {
+	Socket    *string `json:"socket"     toml:"socket"     yaml:"socket"`
+	Image     *string `json:"image"      toml:"image"      yaml:"image"`
+	Network   *string `json:"network"    toml:"network"    yaml:"network"`
+	Memory    *string `json:"memory"     toml:"memory"     yaml:"memory"`
+	TmpSize   *string `json:"tmp-size"   toml:"tmp-size"   yaml:"tmp-size"`
+	CPUMillis *int64  `json:"cpu-millis" toml:"cpu-millis" yaml:"cpu-millis"`
+	PidsLimit *int64  `json:"pids-limit" toml:"pids-limit" yaml:"pids-limit"`
+}
+
 type jobsShadow struct {
 	Runner       *string            `json:"runner"        toml:"runner"        yaml:"runner"`
+	Docker       *dockerShadow      `json:"docker"        toml:"docker"        yaml:"docker"`
 	StateDir     *string            `json:"state-dir"     toml:"state-dir"     yaml:"state-dir"`
 	Deadline     *impl.Duration     `json:"deadline"      toml:"deadline"      yaml:"deadline"`
 	Retention    *impl.Duration     `json:"retention"     toml:"retention"     yaml:"retention"`
@@ -119,6 +130,16 @@ func configApplyDefaults(cfg *Config, sep string, set configulator.SetOrigin) er
 	set("schedule.interval", configulator.LayerDefault, "default tag")
 	cfg.Jobs.Runner = "kubernetes"
 	set("jobs.runner", configulator.LayerDefault, "default tag")
+	cfg.Jobs.Docker.Socket = "/var/run/docker.sock"
+	set("jobs.docker.socket", configulator.LayerDefault, "default tag")
+	cfg.Jobs.Docker.Memory = "12Gi"
+	set("jobs.docker.memory", configulator.LayerDefault, "default tag")
+	cfg.Jobs.Docker.TmpSize = "2Gi"
+	set("jobs.docker.tmp-size", configulator.LayerDefault, "default tag")
+	cfg.Jobs.Docker.CPUMillis = int64(0)
+	set("jobs.docker.cpu-millis", configulator.LayerDefault, "default tag")
+	cfg.Jobs.Docker.PidsLimit = int64(0)
+	set("jobs.docker.pids-limit", configulator.LayerDefault, "default tag")
 	cfg.Jobs.Retention = time.Duration(int64(0))
 	set("jobs.retention", configulator.LayerDefault, "default tag")
 	{
@@ -272,6 +293,36 @@ func (s *configShadow) applyTo(cfg *Config, _ string, set configulator.SetOrigin
 		if s.Jobs.Runner != nil {
 			cfg.Jobs.Runner = *s.Jobs.Runner
 			set("jobs.runner", configulator.LayerFile, file)
+		}
+		if s.Jobs.Docker != nil {
+			if s.Jobs.Docker.Socket != nil {
+				cfg.Jobs.Docker.Socket = *s.Jobs.Docker.Socket
+				set("jobs.docker.socket", configulator.LayerFile, file)
+			}
+			if s.Jobs.Docker.Image != nil {
+				cfg.Jobs.Docker.Image = *s.Jobs.Docker.Image
+				set("jobs.docker.image", configulator.LayerFile, file)
+			}
+			if s.Jobs.Docker.Network != nil {
+				cfg.Jobs.Docker.Network = *s.Jobs.Docker.Network
+				set("jobs.docker.network", configulator.LayerFile, file)
+			}
+			if s.Jobs.Docker.Memory != nil {
+				cfg.Jobs.Docker.Memory = *s.Jobs.Docker.Memory
+				set("jobs.docker.memory", configulator.LayerFile, file)
+			}
+			if s.Jobs.Docker.TmpSize != nil {
+				cfg.Jobs.Docker.TmpSize = *s.Jobs.Docker.TmpSize
+				set("jobs.docker.tmp-size", configulator.LayerFile, file)
+			}
+			if s.Jobs.Docker.CPUMillis != nil {
+				cfg.Jobs.Docker.CPUMillis = *s.Jobs.Docker.CPUMillis
+				set("jobs.docker.cpu-millis", configulator.LayerFile, file)
+			}
+			if s.Jobs.Docker.PidsLimit != nil {
+				cfg.Jobs.Docker.PidsLimit = *s.Jobs.Docker.PidsLimit
+				set("jobs.docker.pids-limit", configulator.LayerFile, file)
+			}
 		}
 		if s.Jobs.StateDir != nil {
 			cfg.Jobs.StateDir = *s.Jobs.StateDir
@@ -498,6 +549,52 @@ func configApplyEnv(cfg *Config, ec configulator.EnvContext, set configulator.Se
 		cfg.Jobs.Runner = v
 		set("jobs.runner", configulator.LayerEnv, n)
 	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "jobs", "docker", "socket"); ok {
+		cfg.Jobs.Docker.Socket = v
+		set("jobs.docker.socket", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "jobs", "docker", "image"); ok {
+		cfg.Jobs.Docker.Image = v
+		set("jobs.docker.image", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "jobs", "docker", "network"); ok {
+		cfg.Jobs.Docker.Network = v
+		set("jobs.docker.network", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "jobs", "docker", "memory"); ok {
+		cfg.Jobs.Docker.Memory = v
+		set("jobs.docker.memory", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "jobs", "docker", "tmp-size"); ok {
+		cfg.Jobs.Docker.TmpSize = v
+		set("jobs.docker.tmp-size", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "jobs", "docker", "cpu-millis"); ok {
+		p, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.docker.cpu-millis",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.Jobs.Docker.CPUMillis = p
+		set("jobs.docker.cpu-millis", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "jobs", "docker", "pids-limit"); ok {
+		p, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.docker.pids-limit",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.Jobs.Docker.PidsLimit = p
+		set("jobs.docker.pids-limit", configulator.LayerEnv, n)
+	}
 	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "jobs", "state-dir"); ok {
 		cfg.Jobs.StateDir = v
 		set("jobs.state-dir", configulator.LayerEnv, n)
@@ -603,6 +700,13 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 		"schedule" + o.Separator + "enabled",
 		"schedule" + o.Separator + "interval",
 		"jobs" + o.Separator + "runner",
+		"jobs" + o.Separator + "docker" + o.Separator + "socket",
+		"jobs" + o.Separator + "docker" + o.Separator + "image",
+		"jobs" + o.Separator + "docker" + o.Separator + "network",
+		"jobs" + o.Separator + "docker" + o.Separator + "memory",
+		"jobs" + o.Separator + "docker" + o.Separator + "tmp-size",
+		"jobs" + o.Separator + "docker" + o.Separator + "cpu-millis",
+		"jobs" + o.Separator + "docker" + o.Separator + "pids-limit",
 		"jobs" + o.Separator + "state-dir",
 		"jobs" + o.Separator + "deadline",
 		"jobs" + o.Separator + "retention",
@@ -653,17 +757,24 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 	fs.Bool(names[23], true, "Run on repositories that are forks")
 	fs.Bool(names[24], true, "Queue every repository at startup and then once per interval")
 	fs.Duration(names[25], time.Duration(int64(3600000000000)), "Time between sweeps")
-	fs.String(names[26], "kubernetes", "Execution backend: kubernetes or local (trusted repositories only)")
-	fs.String(names[27], "", "Local only: absolute path to a private persistent queue directory on this host")
-	fs.Duration(names[28], 0, "Local only: positive run deadline up to the platform token lifetime (default one hour)")
-	fs.Duration(names[29], time.Duration(int64(0)), "Local only: keep settled runs and worker logs for this long after completion")
-	fs.StringSlice(names[30], nil, "Local only: renovate or an absolute executable, followed by literal arguments")
-	fs.Lookup(names[30]).DefValue = "[renovate]"
-	fs.String(names[31], "", "Local only: absolute path to a trusted standalone Renovate configuration, not the server configuration")
-	fs.String(names[32], "job.yaml", "Path of the Kubernetes Job manifest that each run is made from")
-	fs.Var(impl.NewInt(2), names[33], "Number of Renovate Jobs that run at the same time")
-	fs.String(names[34], "", "Namespace of the Jobs. Defaults to the namespace of the pod")
-	fs.String(names[35], "", "Path of a kubeconfig file. Defaults to the service account of the pod")
+	fs.String(names[26], "kubernetes", "Execution backend: kubernetes, docker or local (trusted repositories only)")
+	fs.String(names[27], "/var/run/docker.sock", "Absolute path to the local Docker Engine Unix socket")
+	fs.String(names[28], "", "Preloaded worker image: registry/path@sha256:digest or full local sha256:ID. Never pulled")
+	fs.String(names[29], "", "Name of a precreated, dedicated worker network")
+	fs.String(names[30], "12Gi", "Container memory limit in whole Mi or Gi")
+	fs.String(names[31], "2Gi", "Worker tmpfs limit in whole Mi or Gi, below the memory limit")
+	fs.Int64(names[32], 0, "CPU quota in thousandths of a core (0 sets no quota)")
+	fs.Int64(names[33], 0, "Process limit (0 uses the engine default)")
+	fs.String(names[34], "", "Local and Docker: absolute path to a private persistent queue directory on this host")
+	fs.Duration(names[35], 0, "Local and Docker: positive run deadline up to the platform token lifetime (default one hour)")
+	fs.Duration(names[36], time.Duration(int64(0)), "Local and Docker: keep settled runs and worker logs for this long after completion")
+	fs.StringSlice(names[37], nil, "Local and Docker: renovate or an absolute executable, followed by literal arguments")
+	fs.Lookup(names[37]).DefValue = "[renovate]"
+	fs.String(names[38], "", "Local and Docker: absolute path to a trusted standalone Renovate configuration, not the server configuration")
+	fs.String(names[39], "job.yaml", "Path of the Kubernetes Job manifest that each run is made from")
+	fs.Var(impl.NewInt(2), names[40], "Number of Renovate Jobs that run at the same time")
+	fs.String(names[41], "", "Namespace of the Jobs. Defaults to the namespace of the pod")
+	fs.String(names[42], "", "Path of a kubeconfig file. Defaults to the service account of the pod")
 	return nil
 }
 
@@ -991,6 +1102,90 @@ func configApplyPFlags(cfg *Config, fs *pflag.FlagSet, o *cpflag.Options, _ stri
 		}
 		cfg.Jobs.Runner = v
 		set("jobs.runner", configulator.LayerCLI, "--"+n)
+	}
+	if n := "jobs" + o.Separator + "docker" + o.Separator + "socket"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.docker.socket",
+				Source: "--" + n,
+			}
+		}
+		cfg.Jobs.Docker.Socket = v
+		set("jobs.docker.socket", configulator.LayerCLI, "--"+n)
+	}
+	if n := "jobs" + o.Separator + "docker" + o.Separator + "image"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.docker.image",
+				Source: "--" + n,
+			}
+		}
+		cfg.Jobs.Docker.Image = v
+		set("jobs.docker.image", configulator.LayerCLI, "--"+n)
+	}
+	if n := "jobs" + o.Separator + "docker" + o.Separator + "network"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.docker.network",
+				Source: "--" + n,
+			}
+		}
+		cfg.Jobs.Docker.Network = v
+		set("jobs.docker.network", configulator.LayerCLI, "--"+n)
+	}
+	if n := "jobs" + o.Separator + "docker" + o.Separator + "memory"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.docker.memory",
+				Source: "--" + n,
+			}
+		}
+		cfg.Jobs.Docker.Memory = v
+		set("jobs.docker.memory", configulator.LayerCLI, "--"+n)
+	}
+	if n := "jobs" + o.Separator + "docker" + o.Separator + "tmp-size"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.docker.tmp-size",
+				Source: "--" + n,
+			}
+		}
+		cfg.Jobs.Docker.TmpSize = v
+		set("jobs.docker.tmp-size", configulator.LayerCLI, "--"+n)
+	}
+	if n := "jobs" + o.Separator + "docker" + o.Separator + "cpu-millis"; fs.Changed(n) {
+		v, err := fs.GetInt64(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.docker.cpu-millis",
+				Source: "--" + n,
+			}
+		}
+		cfg.Jobs.Docker.CPUMillis = v
+		set("jobs.docker.cpu-millis", configulator.LayerCLI, "--"+n)
+	}
+	if n := "jobs" + o.Separator + "docker" + o.Separator + "pids-limit"; fs.Changed(n) {
+		v, err := fs.GetInt64(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.docker.pids-limit",
+				Source: "--" + n,
+			}
+		}
+		cfg.Jobs.Docker.PidsLimit = v
+		set("jobs.docker.pids-limit", configulator.LayerCLI, "--"+n)
 	}
 	if n := "jobs" + o.Separator + "state-dir"; fs.Changed(n) {
 		v, err := fs.GetString(n)
@@ -1796,6 +1991,25 @@ func (s *jobsShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
 			default:
 				return configJSONError(path+".runner", v, fmt.Errorf("expected a string, got %v", v.Kind()))
 			}
+		case "docker":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginObject {
+					return configJSONError(path+".docker", open, fmt.Errorf("expected an object, got %v", open.Kind()))
+				}
+				var sub dockerShadow
+				if err := sub.decodeJSON(dec, path+".docker"); err != nil {
+					return err
+				}
+				s.Docker = &sub
+			}
 		case "state-dir":
 			v, err := dec.ReadToken()
 			if err != nil {
@@ -1965,6 +2179,126 @@ func (s *jobsShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
 
 // decodeJSON decodes the members of an object whose opening brace has
 // been read. path is the object's dotted path.
+func (s *dockerShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if tok.Kind() == jsontext.KindEndObject {
+			return nil
+		}
+		switch key := tok.String(); key {
+		case "socket":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.Socket = &str
+			default:
+				return configJSONError(path+".socket", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		case "image":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.Image = &str
+			default:
+				return configJSONError(path+".image", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		case "network":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.Network = &str
+			default:
+				return configJSONError(path+".network", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		case "memory":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.Memory = &str
+			default:
+				return configJSONError(path+".memory", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		case "tmp-size":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.TmpSize = &str
+			default:
+				return configJSONError(path+".tmp-size", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		case "cpu-millis":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindNumber:
+				num, err := v.Int()
+				if err != nil {
+					return configJSONError(path+".cpu-millis", v, err)
+				}
+				s.CPUMillis = &num
+			default:
+				return configJSONError(path+".cpu-millis", v, fmt.Errorf("expected a number, got %v", v.Kind()))
+			}
+		case "pids-limit":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindNumber:
+				num, err := v.Int()
+				if err != nil {
+					return configJSONError(path+".pids-limit", v, err)
+				}
+				s.PidsLimit = &num
+			default:
+				return configJSONError(path+".pids-limit", v, fmt.Errorf("expected a number, got %v", v.Kind()))
+			}
+		default:
+			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
+				return &configulator.UnknownKeyError{Path: path + "." + configQuoteKey(key)}
+			}
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// decodeJSON decodes the members of an object whose opening brace has
+// been read. path is the object's dotted path.
 func (s *kubernetesShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
 	for {
 		tok, err := dec.ReadToken()
@@ -2053,6 +2387,13 @@ func (c Config) PrintConfig() string {
 	fmt.Fprintf(&b, "schedule.enabled = %v\n", c.Schedule.Enabled)
 	fmt.Fprintf(&b, "schedule.interval = %v\n", c.Schedule.Interval)
 	fmt.Fprintf(&b, "jobs.runner = %v\n", c.Jobs.Runner)
+	fmt.Fprintf(&b, "jobs.docker.socket = %v\n", c.Jobs.Docker.Socket)
+	fmt.Fprintf(&b, "jobs.docker.image = %v\n", c.Jobs.Docker.Image)
+	fmt.Fprintf(&b, "jobs.docker.network = %v\n", c.Jobs.Docker.Network)
+	fmt.Fprintf(&b, "jobs.docker.memory = %v\n", c.Jobs.Docker.Memory)
+	fmt.Fprintf(&b, "jobs.docker.tmp-size = %v\n", c.Jobs.Docker.TmpSize)
+	fmt.Fprintf(&b, "jobs.docker.cpu-millis = %v\n", c.Jobs.Docker.CPUMillis)
+	fmt.Fprintf(&b, "jobs.docker.pids-limit = %v\n", c.Jobs.Docker.PidsLimit)
 	fmt.Fprintf(&b, "jobs.state-dir = %v\n", c.Jobs.StateDir)
 	if c.Jobs.Deadline == nil {
 		b.WriteString("jobs.deadline = <unset>\n")
