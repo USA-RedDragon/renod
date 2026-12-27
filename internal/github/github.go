@@ -1,0 +1,191 @@
+// Package github is a client for the parts of the GitHub App API that
+// renovate-server uses.
+package github
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	maxErrorBody = 1 << 10
+	// GitHub rejects a JWT that lasts longer than ten minutes. The issue time
+	// is set back a minute to allow for clock drift.
+	jwtLifetime = 9 * time.Minute
+	jwtBackdate = time.Minute
+)
+
+var (
+	// ErrNotInstalled is returned for a repository the App cannot access.
+	ErrNotInstalled = errors.New("the GitHub App is not installed on the repository")
+	// ErrInvalidKey is returned for a private key that is not an RSA key in PEM form.
+	ErrInvalidKey = errors.New("the GitHub App private key is not an RSA key in PEM form")
+)
+
+// StatusError is an unexpected HTTP status from the API.
+type StatusError struct {
+	Method string
+	Path   string
+	Status int
+	Body   string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("%s %s: status %d: %s", e.Method, e.Path, e.Status, e.Body)
+}
+
+// Repository is a repository as the API and webhook payloads describe it.
+type Repository struct {
+	FullName      string `json:"full_name"`
+	DefaultBranch string `json:"default_branch"`
+	Archived      bool   `json:"archived"`
+	Disabled      bool   `json:"disabled"`
+	Fork          bool   `json:"fork"`
+}
+
+// Client calls the API as a GitHub App.
+type Client struct {
+	endpoint string
+	appID    int64
+	key      *rsa.PrivateKey
+	http     *http.Client
+}
+
+// New returns a client for the App with the given ID and PEM private key.
+func New(endpoint string, appID int64, privateKey string, client *http.Client) (*Client, error) {
+	key, err := parseKey(privateKey)
+	if err != nil {
+		return nil, err
+	}
+	return &Client{
+		endpoint: strings.TrimRight(endpoint, "/"),
+		appID:    appID,
+		key:      key,
+		http:     client,
+	}, nil
+}
+
+func parseKey(text string) (*rsa.PrivateKey, error) {
+	block, _ := pem.Decode([]byte(text))
+	if block == nil {
+		return nil, ErrInvalidKey
+	}
+	if key, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
+		return key, nil
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		return nil, ErrInvalidKey
+	}
+	key, ok := parsed.(*rsa.PrivateKey)
+	if !ok {
+		return nil, ErrInvalidKey
+	}
+	return key, nil
+}
+
+func (c *Client) jwt() (string, error) {
+	now := time.Now()
+	claims, err := json.Marshal(map[string]any{
+		"iat": now.Add(-jwtBackdate).Unix(),
+		"exp": now.Add(jwtLifetime).Unix(),
+		"iss": strconv.FormatInt(c.appID, 10),
+	})
+	if err != nil {
+		return "", err
+	}
+	enc := base64.RawURLEncoding
+	unsigned := enc.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`)) + "." + enc.EncodeToString(claims)
+	sum := sha256.Sum256([]byte(unsigned))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, c.key, crypto.SHA256, sum[:])
+	if err != nil {
+		return "", fmt.Errorf("sign the App JWT: %w", err)
+	}
+	return unsigned + "." + enc.EncodeToString(sig), nil
+}
+
+func (c *Client) do(ctx context.Context, method, path, token string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		data, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.endpoint+path, body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("User-Agent", "renovate-server")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		text, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+		return &StatusError{Method: method, Path: path, Status: resp.StatusCode, Body: string(text)}
+	}
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return fmt.Errorf("decode %s %s: %w", method, path, err)
+	}
+	return nil
+}
+
+type tokenRequest struct {
+	Repositories []string          `json:"repositories,omitempty"`
+	Permissions  map[string]string `json:"permissions,omitempty"`
+}
+
+func (c *Client) installationToken(ctx context.Context, jwt string, id int64, in tokenRequest) (string, error) {
+	var out struct {
+		Token string `json:"token"`
+	}
+	path := fmt.Sprintf("/app/installations/%d/access_tokens", id)
+	if err := c.do(ctx, http.MethodPost, path, jwt, in, &out); err != nil {
+		return "", err
+	}
+	return out.Token, nil
+}
+
+// RepositoryToken returns an installation token that can access only the
+// repository with the given owner/name. GitHub expires it after an hour.
+func (c *Client) RepositoryToken(ctx context.Context, fullName string) (string, error) {
+	owner, name, _ := strings.Cut(fullName, "/")
+	jwt, err := c.jwt()
+	if err != nil {
+		return "", err
+	}
+	var installation struct {
+		ID int64 `json:"id"`
+	}
+	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name) + "/installation"
+	if err := c.do(ctx, http.MethodGet, path, jwt, nil, &installation); err != nil {
+		var status *StatusError
+		if errors.As(err, &status) && status.Status == http.StatusNotFound {
+			return "", fmt.Errorf("%w: %s", ErrNotInstalled, fullName)
+		}
+		return "", err
+	}
+	return c.installationToken(ctx, jwt, installation.ID, tokenRequest{Repositories: []string{name}})
+}
