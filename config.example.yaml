@@ -7,15 +7,17 @@ http:
   bind: "[::]"
   # Port to listen on (1-65535)
   port: 8080
+# Version control provider
+provider: "github"
 # GitHub App configuration
 github:
   # Absolute HTTP(S) GitHub REST API URL without credentials, query or fragment
   endpoint: "https://api.github.com"
-  # GitHub App ID
+  # GitHub App ID (required for github)
   # app-id: 0
-  # GitHub App private key in PEM form
+  # GitHub App private key in PEM form (required for github)
   # private-key: "(secret)"
-  # Secret that GitHub signs webhook deliveries with
+  # Secret that GitHub signs webhook deliveries with (required for github)
   # webhook-secret: "(secret)"
   # Ignore issue and pull request webhook events sent by other bots
   ignore-bots: false

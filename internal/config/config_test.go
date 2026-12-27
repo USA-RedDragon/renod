@@ -36,7 +36,7 @@ func TestLoadDefaults(t *testing.T) {
 	if len(cfg.Repositories) != 2 || cfg.Repositories[1] != "alice/tool" {
 		t.Errorf("repositories = %q", cfg.Repositories)
 	}
-	if !cfg.Forks || !cfg.Schedule.Enabled || cfg.Schedule.Interval != time.Hour || cfg.Jobs.Concurrency != 2 {
+	if cfg.Provider != "github" || !cfg.Forks || !cfg.Schedule.Enabled || cfg.Schedule.Interval != time.Hour || cfg.Jobs.Concurrency != 2 {
 		t.Errorf("unexpected defaults: %+v", cfg)
 	}
 }
@@ -64,6 +64,7 @@ func TestValidate(t *testing.T) {
 		want       error
 	}{
 		{"LOG_LEVEL", "loud", config.ErrInvalidLogLevel},
+		{"PROVIDER", "unknown", config.ErrInvalidProvider},
 		{"GITHUB_APP_ID", "-1", config.ErrInvalidAppID},
 		{"REPOSITORIES", "example-org/[", config.ErrInvalidRepositories},
 		{"SCHEDULE_INTERVAL", "1s", config.ErrInvalidInterval},

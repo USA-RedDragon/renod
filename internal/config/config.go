@@ -10,6 +10,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/USA-RedDragon/configulator/v2"
 )
 
 // LogLevel is the minimum level that is logged.
@@ -26,6 +28,7 @@ const (
 type Config struct {
 	LogLevel     LogLevel   `name:"log-level" description:"Logging level for the application. One of debug, info, warn, or error" default:"info"`
 	HTTP         HTTP       `name:"http" description:"HTTP server configuration"`
+	Provider     string     `name:"provider" default:"github" description:"Version control provider"`
 	GitHub       GitHub     `name:"github" description:"GitHub App configuration"`
 	Repositories []string   `name:"repositories" description:"At least one repository glob, such as example-org/*. Matching ignores case" required:"true"`
 	Forks        bool       `name:"forks" description:"Run on repositories that are forks" default:"true"`
@@ -43,9 +46,9 @@ type HTTP struct {
 // GitHub is the GitHub App configuration.
 type GitHub struct {
 	Endpoint      string `name:"endpoint" description:"Absolute HTTP(S) GitHub REST API URL without credentials, query or fragment" default:"https://api.github.com"`
-	AppID         int64  `name:"app-id" description:"GitHub App ID" required:"true"`
-	PrivateKey    string `name:"private-key" description:"GitHub App private key in PEM form" required:"true" secret:"true"`
-	WebhookSecret string `name:"webhook-secret" description:"Secret that GitHub signs webhook deliveries with" required:"true" secret:"true"`
+	AppID         int64  `name:"app-id" description:"GitHub App ID (required for github)"`
+	PrivateKey    string `name:"private-key" description:"GitHub App private key in PEM form (required for github)" secret:"true"`
+	WebhookSecret string `name:"webhook-secret" description:"Secret that GitHub signs webhook deliveries with (required for github)" secret:"true"`
 	IgnoreBots    bool   `name:"ignore-bots" description:"Ignore issue and pull request webhook events sent by other bots" default:"false"`
 }
 
@@ -70,6 +73,7 @@ type Kubernetes struct {
 var (
 	ErrInvalidLogLevel     = errors.New("invalid log level provided")
 	ErrInvalidPort         = errors.New("http.port must be positive")
+	ErrInvalidProvider     = errors.New("unknown provider")
 	ErrInvalidAppID        = errors.New("github.app-id must be positive")
 	ErrInvalidEndpoint     = errors.New("github.endpoint must be an absolute HTTP(S) URL without credentials, query or fragment")
 	ErrEmptyRepositories   = errors.New("repositories must contain at least one glob")
@@ -88,13 +92,8 @@ func (c Config) Validate() error {
 	if c.HTTP.Port == 0 {
 		return ErrInvalidPort
 	}
-	if c.GitHub.AppID <= 0 {
-		return ErrInvalidAppID
-	}
-	endpoint, err := url.Parse(c.GitHub.Endpoint)
-	if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") || endpoint.Hostname() == "" ||
-		endpoint.User != nil || endpoint.RawQuery != "" || endpoint.ForceQuery || strings.Contains(c.GitHub.Endpoint, "#") {
-		return ErrInvalidEndpoint
+	if err := c.validateProvider(); err != nil {
+		return err
 	}
 	if len(c.Repositories) == 0 {
 		return ErrEmptyRepositories
@@ -109,6 +108,35 @@ func (c Config) Validate() error {
 	}
 	if c.Jobs.Concurrency < 1 {
 		return ErrInvalidConcurrency
+	}
+	return nil
+}
+func (c Config) validateProvider() error {
+	switch c.Provider {
+	case "github":
+		return c.GitHub.validate()
+	default:
+		return ErrInvalidProvider
+	}
+}
+
+func (g GitHub) validate() error {
+	if g.AppID == 0 {
+		return &configulator.RequiredError{Path: "github.app-id"}
+	}
+	if strings.TrimSpace(g.PrivateKey) == "" {
+		return &configulator.RequiredError{Path: "github.private-key"}
+	}
+	if strings.TrimSpace(g.WebhookSecret) == "" {
+		return &configulator.RequiredError{Path: "github.webhook-secret"}
+	}
+	if g.AppID < 0 {
+		return ErrInvalidAppID
+	}
+	endpoint, err := url.Parse(g.Endpoint)
+	if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") || endpoint.Hostname() == "" ||
+		endpoint.User != nil || endpoint.RawQuery != "" || endpoint.ForceQuery || strings.Contains(g.Endpoint, "#") {
+		return ErrInvalidEndpoint
 	}
 	return nil
 }

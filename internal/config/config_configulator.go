@@ -52,6 +52,7 @@ type kubernetesShadow struct {
 type configShadow struct {
 	LogLevel     *string           `json:"log-level"    toml:"log-level"    yaml:"log-level"`
 	HTTP         *hTTPShadow       `json:"http"         toml:"http"         yaml:"http"`
+	Provider     *string           `json:"provider"     toml:"provider"     yaml:"provider"`
 	GitHub       *gitHubShadow     `json:"github"       toml:"github"       yaml:"github"`
 	Repositories *[]string         `json:"repositories" toml:"repositories" yaml:"repositories"`
 	Forks        *bool             `json:"forks"        toml:"forks"        yaml:"forks"`
@@ -66,7 +67,7 @@ func ConfigSchema() *configulator.Schema[Config] {
 		ApplyDefaults: configApplyDefaults,
 		ApplyEnv:      configApplyEnv,
 		DecodeFile:    configDecodeFile,
-		Required:      []string{"github.app-id", "github.private-key", "github.webhook-secret", "repositories"},
+		Required:      []string{"repositories"},
 	}
 }
 
@@ -77,6 +78,8 @@ func configApplyDefaults(cfg *Config, _ string, set configulator.SetOrigin) erro
 	set("http.bind", configulator.LayerDefault, "default tag")
 	cfg.HTTP.Port = uint16(8080)
 	set("http.port", configulator.LayerDefault, "default tag")
+	cfg.Provider = "github"
+	set("provider", configulator.LayerDefault, "default tag")
 	cfg.GitHub.Endpoint = "https://api.github.com"
 	set("github.endpoint", configulator.LayerDefault, "default tag")
 	cfg.GitHub.IgnoreBots = false
@@ -119,6 +122,10 @@ func (s *configShadow) applyTo(cfg *Config, _ string, set configulator.SetOrigin
 			cfg.HTTP.Port = *s.HTTP.Port
 			set("http.port", configulator.LayerFile, file)
 		}
+	}
+	if s.Provider != nil {
+		cfg.Provider = *s.Provider
+		set("provider", configulator.LayerFile, file)
 	}
 	if s.GitHub != nil {
 		if s.GitHub.Endpoint != nil {
@@ -211,6 +218,10 @@ func configApplyEnv(cfg *Config, ec configulator.EnvContext, set configulator.Se
 		}
 		cfg.HTTP.Port = uint16(p)
 		set("http.port", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "provider"); ok {
+		cfg.Provider = v
+		set("provider", configulator.LayerEnv, n)
 	}
 	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "github", "endpoint"); ok {
 		cfg.GitHub.Endpoint = v
@@ -335,6 +346,7 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 		"log-level",
 		"http" + o.Separator + "bind",
 		"http" + o.Separator + "port",
+		"provider",
 		"github" + o.Separator + "endpoint",
 		"github" + o.Separator + "app-id",
 		"github" + o.Separator + "private-key",
@@ -366,19 +378,20 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 	fs.String(names[0], "info", "Logging level for the application. One of debug, info, warn, or error")
 	fs.String(names[1], "[::]", "Address to listen on. The default, [::], listens on all interfaces")
 	fs.Uint16(names[2], 8080, "Port to listen on (1-65535)")
-	fs.String(names[3], "https://api.github.com", "Absolute HTTP(S) GitHub REST API URL without credentials, query or fragment")
-	fs.Int64(names[4], 0, "GitHub App ID")
-	fs.String(names[5], "", "GitHub App private key in PEM form")
-	fs.String(names[6], "", "Secret that GitHub signs webhook deliveries with")
-	fs.Bool(names[7], false, "Ignore issue and pull request webhook events sent by other bots")
-	fs.StringSlice(names[8], nil, "At least one repository glob, such as example-org/*. Matching ignores case")
-	fs.Bool(names[9], true, "Run on repositories that are forks")
-	fs.Bool(names[10], true, "Queue every repository at startup and then once per interval")
-	fs.Duration(names[11], time.Duration(int64(3600000000000)), "Time between sweeps")
-	fs.String(names[12], "job.yaml", "Path of the Kubernetes Job manifest that each run is made from")
-	fs.Var(impl.NewInt(2), names[13], "Number of Renovate Jobs that run at the same time")
-	fs.String(names[14], "", "Namespace of the Jobs. Defaults to the namespace of the pod")
-	fs.String(names[15], "", "Path of a kubeconfig file. Defaults to the service account of the pod")
+	fs.String(names[3], "github", "Version control provider")
+	fs.String(names[4], "https://api.github.com", "Absolute HTTP(S) GitHub REST API URL without credentials, query or fragment")
+	fs.Int64(names[5], 0, "GitHub App ID (required for github)")
+	fs.String(names[6], "", "GitHub App private key in PEM form (required for github)")
+	fs.String(names[7], "", "Secret that GitHub signs webhook deliveries with (required for github)")
+	fs.Bool(names[8], false, "Ignore issue and pull request webhook events sent by other bots")
+	fs.StringSlice(names[9], nil, "At least one repository glob, such as example-org/*. Matching ignores case")
+	fs.Bool(names[10], true, "Run on repositories that are forks")
+	fs.Bool(names[11], true, "Queue every repository at startup and then once per interval")
+	fs.Duration(names[12], time.Duration(int64(3600000000000)), "Time between sweeps")
+	fs.String(names[13], "job.yaml", "Path of the Kubernetes Job manifest that each run is made from")
+	fs.Var(impl.NewInt(2), names[14], "Number of Renovate Jobs that run at the same time")
+	fs.String(names[15], "", "Namespace of the Jobs. Defaults to the namespace of the pod")
+	fs.String(names[16], "", "Path of a kubeconfig file. Defaults to the service account of the pod")
 	return nil
 }
 
@@ -418,6 +431,18 @@ func configApplyPFlags(cfg *Config, fs *pflag.FlagSet, o *cpflag.Options, _ stri
 		}
 		cfg.HTTP.Port = v
 		set("http.port", configulator.LayerCLI, "--"+n)
+	}
+	if n := "provider"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "provider",
+				Source: "--" + n,
+			}
+		}
+		cfg.Provider = v
+		set("provider", configulator.LayerCLI, "--"+n)
 	}
 	if n := "github" + o.Separator + "endpoint"; fs.Changed(n) {
 		v, err := fs.GetString(n)
@@ -626,6 +651,19 @@ func (s *configShadow) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 					return err
 				}
 				s.HTTP = &sub
+			}
+		case "provider":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.Provider = &str
+			default:
+				return configJSONError("provider", v, fmt.Errorf("expected a string, got %v", v.Kind()))
 			}
 		case "github":
 			if dec.PeekKind() == jsontext.KindNull {
@@ -1098,6 +1136,7 @@ func (c Config) PrintConfig() string {
 	fmt.Fprintf(&b, "log-level = %v\n", c.LogLevel)
 	fmt.Fprintf(&b, "http.bind = %v\n", c.HTTP.Bind)
 	fmt.Fprintf(&b, "http.port = %v\n", c.HTTP.Port)
+	fmt.Fprintf(&b, "provider = %v\n", c.Provider)
 	fmt.Fprintf(&b, "github.endpoint = %v\n", c.GitHub.Endpoint)
 	fmt.Fprintf(&b, "github.app-id = %v\n", c.GitHub.AppID)
 	b.WriteString("github.private-key = (redacted)\n")
