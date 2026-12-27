@@ -190,6 +190,7 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 	err = srv.Run(ctx, 5*time.Second, 10*time.Second)
 	stop()
 	background.Wait()
+	gh.Drain(context.WithoutCancel(ctx))
 	slog.Info("Stopped")
 	return err
 }

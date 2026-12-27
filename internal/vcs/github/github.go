@@ -90,8 +90,10 @@ type Client struct {
 	botID            atomic.Int64
 	botLookup        chan struct{}
 
-	revokeMu sync.Mutex
-	pending  map[string]time.Time
+	mints       chan struct{}
+	mintWorkers sync.WaitGroup
+	revokeMu    sync.Mutex
+	pending     map[string]time.Time
 }
 
 // New returns a client for the App with the given ID and PEM private key.
@@ -124,6 +126,7 @@ func New(endpoint string, appID int64, privateKey string, client *http.Client) (
 		http:             &clientCopy,
 		installationHTTP: &installationHTTP,
 		botLookup:        make(chan struct{}, 1),
+		mints:            make(chan struct{}, 16),
 		pending:          make(map[string]time.Time),
 	}, nil
 }
@@ -221,6 +224,49 @@ type tokenRequest struct {
 }
 
 func (c *Client) installationToken(ctx context.Context, jwt string, id int64, in tokenRequest) (string, error) {
+	select {
+	case c.mints <- struct{}{}:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	type result struct {
+		token string
+		err   error
+	}
+	// The unbuffered send transfers ownership. If the caller leaves, the
+	// worker must still receive the POST response and release the token.
+	ready := make(chan result)
+	c.mintWorkers.Go(func() {
+		defer func() { <-c.mints }()
+		if ctx.Err() != nil {
+			return
+		}
+		mint, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		token, err := c.mint(mint, jwt, id, in)
+		cancel()
+		select {
+		case ready <- result{token, err}:
+		case <-ctx.Done():
+			if token != "" {
+				c.DiscardToken(context.WithoutCancel(ctx), token)
+			}
+		}
+	})
+	select {
+	case out := <-ready:
+		return out.token, out.err
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+// Drain waits for outstanding mints after all producers stop, then makes a final cleanup pass.
+func (c *Client) Drain(ctx context.Context) {
+	c.mintWorkers.Wait()
+	c.RetryRevocations(ctx)
+}
+
+func (c *Client) mint(ctx context.Context, jwt string, id int64, in tokenRequest) (string, error) {
 	var out struct {
 		Token string `json:"token"`
 	}
