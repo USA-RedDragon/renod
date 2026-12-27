@@ -16,7 +16,14 @@ const (
 	cursorName  = "renovate-server-start"
 	pendingName = "renovate-server/pending-job"
 	pendingUID  = "renovate-server/pending-uid"
+	electionUID = "renovate-server/election-uid"
 )
+
+// BeginTerm invalidates the previous dispatch plan before this replica resumes reconciliation.
+func (q *Runner) BeginTerm(identity string) {
+	q.identity = identity
+	q.cursor = nil
+}
 
 // Only one start can be outstanding. Its Job must be fenced before a fresh
 // count, and advancing the cursor must invalidate every older dispatch plan.
@@ -29,18 +36,72 @@ func (q *Runner) recoverStarts(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read start cursor: %w", err)
 	}
-	if name := cursor.Annotations[pendingName]; name != "" {
-		j, err := q.jobs.Get(ctx, name, metav1.GetOptions{})
-		if err != nil && !apierrors.IsNotFound(err) {
-			return fmt.Errorf("read pending Job: %w", err)
+	if q.identity == "" {
+		if err := q.fencePending(ctx, cursor); err != nil {
+			return err
 		}
-		if err == nil && string(j.UID) == cursor.Annotations[pendingUID] {
-			if err := q.fence(ctx, j); err != nil {
-				return err
-			}
+		q.cursor = cursor
+		return nil
+	}
+	election, err := q.leases.Get(ctx, managedBy, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("read election for dispatch: %w", err)
+	}
+	if election.Spec.HolderIdentity == nil || *election.Spec.HolderIdentity != q.identity || election.Spec.LeaseTransitions == nil || election.UID == "" {
+		return fmt.Errorf("cannot confirm leadership of %s", q.identity)
+	}
+	if contiguous(cursor, election) {
+		err = q.fencePending(ctx, cursor)
+	} else {
+		err = q.fenceLegacy(ctx)
+	}
+	if err != nil {
+		return err
+	}
+	cursor.Spec.HolderIdentity = election.Spec.HolderIdentity
+	cursor.Spec.LeaseTransitions = election.Spec.LeaseTransitions
+	setAll(&cursor.Annotations, map[string]string{electionUID: string(election.UID)})
+	return q.advance(ctx, cursor, job.Run{})
+}
+
+func contiguous(cursor, election *coordinationv1.Lease) bool {
+	if cursor.Annotations[electionUID] != string(election.UID) || cursor.Spec.LeaseTransitions == nil || cursor.Spec.HolderIdentity == nil {
+		return false
+	}
+	previous, current := *cursor.Spec.LeaseTransitions, *election.Spec.LeaseTransitions
+	return current == previous+1 || current == previous && *cursor.Spec.HolderIdentity == *election.Spec.HolderIdentity
+}
+
+func (q *Runner) fencePending(ctx context.Context, cursor *coordinationv1.Lease) error {
+	name := cursor.Annotations[pendingName]
+	if name == "" {
+		return nil
+	}
+	j, err := q.jobs.Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read pending Job: %w", err)
+	}
+	if string(j.UID) != cursor.Annotations[pendingUID] {
+		return nil
+	}
+	return q.fence(ctx, j)
+}
+
+// A skipped term might have run a version that did not record its starts.
+// Publish the new term only after every old observation is unusable.
+func (q *Runner) fenceLegacy(ctx context.Context) error {
+	jobs, err := q.list(ctx, "")
+	if err != nil {
+		return err
+	}
+	for i := range jobs {
+		if err := q.fence(ctx, &jobs[i]); err != nil {
+			return err
 		}
 	}
-	q.cursor = cursor
 	return nil
 }
 
@@ -52,11 +113,10 @@ func (q *Runner) fence(ctx context.Context, j *batchv1.Job) error {
 	return err
 }
 
-func (q *Runner) reserve(ctx context.Context, run job.Run) error {
-	if q.cursor == nil {
+func (q *Runner) advance(ctx context.Context, cursor *coordinationv1.Lease, run job.Run) error {
+	if cursor == nil {
 		return job.ErrStartUnknown
 	}
-	cursor := q.cursor.DeepCopy()
 	setAll(&cursor.Annotations, map[string]string{pendingName: run.Name, pendingUID: run.ID, annotationAttempt: string(uuid.NewUUID())})
 	updated, err := q.leases.Update(ctx, cursor, metav1.UpdateOptions{})
 	if err != nil {

@@ -24,6 +24,7 @@ var _ job.Runner = (*Runner)(nil)
 
 // Runner stores waiting runs as suspended Jobs and starts them in place.
 type Runner struct {
+	identity string
 	leases   coordination.LeaseInterface
 	cursor   *coordinationv1.Lease
 	jobs     batchclient.JobInterface

@@ -27,7 +27,7 @@ func (q *Runner) Start(ctx context.Context, run jobs.Run, token vcs.Credential) 
 		q.cleanup.Discard(ctx, token)
 		return jobs.Run{}, false, ctx.Err()
 	}
-	if err := q.reserve(ctx, run); err != nil {
+	if err := q.advance(ctx, q.cursor, run); err != nil {
 		q.cleanup.Discard(ctx, token)
 		return jobs.Run{}, false, err
 	}
