@@ -201,6 +201,12 @@ func (d *delivery) Repositories(ctx context.Context) ([]string, error) {
 	if target.ref != "" && target.ref != headPrefix+p.Default {
 		return nil, nil
 	}
+	if err := client.verifyAccess(ctx, &p); err != nil {
+		if errors.Is(err, vcs.ErrNotAccessible) {
+			return nil, nil
+		}
+		return nil, projectLookupError(ctx, err)
+	}
 	allowed, err := client.projectForkAllowed(ctx, &p)
 	if err != nil {
 		return nil, projectLookupError(ctx, err)

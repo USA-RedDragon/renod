@@ -32,6 +32,9 @@ const (
 	maxCooldown     = 24 * time.Hour
 	rateLimited     = vcs.UnavailableError("GitLab API is rate limited")
 	invalidResponse = vcs.UpstreamError("invalid GitLab API response")
+
+	// ErrWorkerAuth indicates that GitLab refused the configured token for its user API.
+	ErrWorkerAuth = vcs.UpstreamError("GitLab rejected gitlab.token (check the token and its api scope)")
 )
 
 // Options configures one GitLab instance and one worker identity.
@@ -261,6 +264,10 @@ func (c *Client) Principal(ctx context.Context) (int64, error) {
 		ID int64 `json:"id"`
 	}
 	if _, err := c.get(ctx, "user", &user); err != nil {
+		var status statusError
+		if errors.As(err, &status) && (status.code == http.StatusUnauthorized || status.code == http.StatusForbidden) {
+			return 0, fmt.Errorf("%w: %w", ErrWorkerAuth, err)
+		}
 		return 0, err
 	}
 	if user.ID <= 0 {

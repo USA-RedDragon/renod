@@ -144,15 +144,44 @@ func TestAcquireDistinguishesAccessLossAndTemporaryFailures(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			client := apiClient(t, func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(tc.status)
-				_, _ = fmt.Fprint(w, tc.response)
+			client := apiClient(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case userAPI:
+					_, _ = fmt.Fprint(w, workerAccount)
+				case memberByID:
+					_, _ = fmt.Fprint(w, `{"id":51,"state":"active","access_level":20}`)
+				default:
+					w.WriteHeader(tc.status)
+					_, _ = fmt.Fprint(w, tc.response)
+				}
 			})
 			got, err := client.Acquire(t.Context(), repository)
 			if got.Value != "" || err == nil || strings.Contains(err.Error(), workerToken) || errors.Is(err, vcs.ErrNotAccessible) != tc.lostAccess {
 				t.Fatalf("Acquire() error = %v; want no token and access loss %v", err, tc.lostAccess)
 			}
 		})
+	}
+}
+
+// Derived from https://docs.gitlab.com/api/project_members/#retrieve-a-member-of-a-project.
+const memberByID = projectsAPI + "/1/members/all/51"
+const workerAccount = `{"id":51,"username":"project_1_bot_example","bot":true}`
+
+func TestAcquireChecksEffectiveInvitedGroupMembership(t *testing.T) {
+	t.Parallel()
+	client := apiClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case userAPI:
+			_, _ = fmt.Fprint(w, workerAccount)
+		case memberByID:
+			_, _ = fmt.Fprint(w, `{"id":51,"state":"active","access_level":30}`)
+		default:
+			_, _ = fmt.Fprint(w, strings.ReplaceAll(projectDetails, `"access_level":30`, `"access_level":20`))
+		}
+	})
+	got, err := client.Acquire(t.Context(), repository)
+	if err != nil || got.Value != workerToken {
+		t.Fatalf("Acquire() error = %v; want token for an effective Developer", err)
 	}
 }
 
@@ -229,6 +258,40 @@ func TestClientValidatesEndpointAndCA(t *testing.T) {
 	}
 }
 
+func TestPrincipalDifferentiatesRejectedWorkerTokenFromThrottle(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		status   int
+		quota    bool
+		badToken bool
+	}{
+		{"unauthorized", http.StatusUnauthorized, false, true},
+		{"forbidden", http.StatusForbidden, false, true},
+		{"quota forbidden", http.StatusForbidden, true, false},
+		{"rate limited", http.StatusTooManyRequests, false, false},
+		{"upstream error", http.StatusBadGateway, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			client := apiClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				if tc.quota {
+					w.Header().Set("Retry-After", "120")
+				}
+				w.WriteHeader(tc.status)
+				_, _ = fmt.Fprint(w, workerToken)
+			})
+			id, err := client.Principal(t.Context())
+			if id != 0 || err == nil || errors.Is(err, gitlab.ErrWorkerAuth) != tc.badToken || strings.Contains(err.Error(), workerToken) {
+				t.Fatalf("Principal() = %d, %v; want permanent auth error %v and no leaked token", id, err, tc.badToken)
+			}
+			if tc.badToken && !strings.Contains(err.Error(), "gitlab.token") {
+				t.Fatalf("Principal() auth error = %v; want the setting name", err)
+			}
+		})
+	}
+}
+
 func TestPrincipalCachesSuccessfulUserLookup(t *testing.T) {
 	t.Parallel()
 	calls := make(chan struct{}, 2)
@@ -237,7 +300,7 @@ func TestPrincipalCachesSuccessfulUserLookup(t *testing.T) {
 		if r.URL.Path != userAPI {
 			t.Errorf("unexpected principal path: %s", r.URL.Path)
 		}
-		_, _ = fmt.Fprint(w, `{"id":51,"username":"project_1_bot_example","bot":true}`)
+		_, _ = fmt.Fprint(w, workerAccount)
 	})
 	for range 2 {
 		if id, err := client.Principal(t.Context()); err != nil || id != 51 {

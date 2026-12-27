@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
@@ -84,27 +85,58 @@ func (p *project) metadata() vcs.Repository {
 	}
 }
 
-func (p *project) accessible() bool {
-	metadata := p.metadata()
-	return !metadata.Archived && !metadata.Disabled && max(p.Permissions.Project.Level, p.Permissions.Group.Level) >= developer
+func (p *project) hasDeveloper() bool {
+	return p.Permissions != nil && max(p.Permissions.Project.Level, p.Permissions.Group.Level) >= developer
 }
 
 func (c *Client) project(ctx context.Context, resource string) (project, error) {
 	var p project
 	if _, err := c.get(ctx, projectResource+resource, &p); err != nil {
-		var status statusError
-		if errors.As(err, &status) && status.code == http.StatusNotFound {
-			return project{}, vcs.ErrNotAccessible
-		}
-		return project{}, err
+		return project{}, projectAccessError(err)
 	}
-	if !p.valid() || p.Permissions == nil {
+	if !p.valid() {
 		return project{}, invalidResponse
 	}
-	if !p.accessible() {
-		return project{}, vcs.ErrNotAccessible
-	}
 	return p, nil
+}
+
+func (c *Client) verifyAccess(ctx context.Context, p *project) error {
+	metadata := p.metadata()
+	if metadata.Archived || metadata.Disabled {
+		return vcs.ErrNotAccessible
+	}
+	if p.hasDeveloper() {
+		return nil
+	}
+	// The REST project permissions do not necessarily include invited-group membership.
+	id, err := c.Principal(ctx)
+	if err != nil {
+		return err
+	}
+	var member struct {
+		ID    int64  `json:"id"`
+		Level int    `json:"access_level"`
+		State string `json:"state"`
+	}
+	resource := projectResource + strconv.FormatInt(p.ID, 10) + "/members/all/" + strconv.FormatInt(id, 10)
+	if _, err := c.get(ctx, resource, &member); err != nil {
+		return projectAccessError(err)
+	}
+	if member.ID != id || member.State == "" {
+		return invalidResponse
+	}
+	if member.State != "active" || member.Level < developer {
+		return vcs.ErrNotAccessible
+	}
+	return nil
+}
+
+func projectAccessError(err error) error {
+	var status statusError
+	if errors.As(err, &status) && status.code == http.StatusNotFound {
+		return vcs.ErrNotAccessible
+	}
+	return err
 }
 
 // Acquire validates current project access before handing out the configured token.
@@ -118,6 +150,9 @@ func (c *Client) Acquire(ctx context.Context, repository string) (vcs.Credential
 	}
 	if !strings.EqualFold(p.FullName, repository) {
 		return vcs.Credential{}, vcs.ErrNotAccessible
+	}
+	if err := c.verifyAccess(ctx, &p); err != nil {
+		return vcs.Credential{}, err
 	}
 	allowed, err := c.projectForkAllowed(ctx, &p)
 	if err != nil {
