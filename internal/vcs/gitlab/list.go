@@ -36,6 +36,9 @@ func (c *Client) Repositories(ctx context.Context) ([]vcs.Repository, error) {
 		if err != nil {
 			return repos, errors.Join(resultErr, err)
 		}
+		if err := c.resolvePageForks(ctx, projects); err != nil {
+			return repos, errors.Join(resultErr, err)
+		}
 		for i := range projects {
 			p := &projects[i]
 			if !p.valid() {

@@ -39,6 +39,7 @@ type project struct {
 	PendingOn    string       `json:"marked_for_deletion_on"`
 	ForkedFrom   *struct{}    `json:"forked_from_project"`
 	Permissions  *permissions `json:"permissions"`
+	hiddenFork   bool
 }
 
 // ValidRepository reports whether name is a safe GitLab project path, including subgroups.
@@ -74,9 +75,11 @@ func (p *project) valid() bool {
 	return p.ID > 0 && p.Archived != nil && ValidRepository(p.FullName)
 }
 
+func (p *project) forked() bool { return p.ForkedFrom != nil || p.hiddenFork }
+
 func (p *project) metadata() vcs.Repository {
 	return vcs.Repository{
-		FullName: p.FullName, Archived: *p.Archived, Fork: p.ForkedFrom != nil,
+		FullName: p.FullName, Archived: *p.Archived, Fork: p.forked(),
 		Disabled: p.Empty || p.Mirror || p.Default == "" || p.Repository == disabled || p.MergeRequest == disabled || p.Pending != "" || p.PendingOn != "",
 	}
 }
@@ -114,6 +117,13 @@ func (c *Client) Acquire(ctx context.Context, repository string) (vcs.Credential
 		return vcs.Credential{}, err
 	}
 	if !strings.EqualFold(p.FullName, repository) {
+		return vcs.Credential{}, vcs.ErrNotAccessible
+	}
+	allowed, err := c.projectForkAllowed(ctx, &p)
+	if err != nil {
+		return vcs.Credential{}, err
+	}
+	if !allowed {
 		return vcs.Credential{}, vcs.ErrNotAccessible
 	}
 	return vcs.Credential{Value: c.token}, nil

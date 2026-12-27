@@ -193,11 +193,7 @@ func (d *delivery) Repositories(ctx context.Context) ([]string, error) {
 		return nil, nil
 	}
 	if err != nil {
-		var unavailable vcs.UnavailableError
-		if ctx.Err() != nil || errors.As(err, &unavailable) {
-			return nil, vcs.UnavailableError("GitLab project lookup temporarily unavailable")
-		}
-		return nil, vcs.UpstreamError("GitLab project lookup failed")
+		return nil, projectLookupError(ctx, err)
 	}
 	if p.ID != target.id || !strings.EqualFold(p.FullName, target.name) || !d.webhook.match(p.metadata()) {
 		return nil, nil
@@ -205,5 +201,24 @@ func (d *delivery) Repositories(ctx context.Context) ([]string, error) {
 	if target.ref != "" && target.ref != headPrefix+p.Default {
 		return nil, nil
 	}
+	allowed, err := client.projectForkAllowed(ctx, &p)
+	if err != nil {
+		return nil, projectLookupError(ctx, err)
+	}
+	if !allowed {
+		return nil, nil
+	}
 	return []string{p.FullName}, nil
+}
+
+func projectLookupError(ctx context.Context, err error) error {
+	var unavailable vcs.UnavailableError
+	if ctx.Err() != nil || errors.As(err, &unavailable) {
+		return vcs.UnavailableError("GitLab project lookup temporarily unavailable")
+	}
+	var upstream vcs.UpstreamError
+	if errors.As(err, &upstream) {
+		return upstream
+	}
+	return vcs.UpstreamError("GitLab project lookup failed")
 }

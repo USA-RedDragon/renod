@@ -36,20 +36,22 @@ const (
 
 // Options configures one GitLab instance and one worker identity.
 type Options struct {
-	Endpoint string
-	Token    string
-	CAFile   string
+	Endpoint     string
+	Token        string
+	CAFile       string
+	ExcludeForks bool
 }
 
 // Client uses the worker token for discovery, identity and access checks.
 type Client struct {
-	endpoint string
-	token    string
-	http     *http.Client
-	requests chan struct{}
-	identity chan struct{}
-	botID    atomic.Int64
-	blocked  atomic.Int64
+	endpoint     string
+	token        string
+	excludeForks bool
+	http         *http.Client
+	requests     chan struct{}
+	identity     chan struct{}
+	botID        atomic.Int64
+	blocked      atomic.Int64
 }
 
 type statusError struct{ code int }
@@ -96,7 +98,8 @@ func New(opts Options) (*Client, error) {
 		ForceAttemptHTTP2:      true,
 	}
 	return &Client{
-		endpoint: endpoint, token: opts.Token, requests: make(chan struct{}, maxRequests), identity: make(chan struct{}, 1),
+		endpoint: endpoint, token: opts.Token, excludeForks: opts.ExcludeForks,
+		requests: make(chan struct{}, maxRequests), identity: make(chan struct{}, 1),
 		http: &http.Client{
 			Transport: transport, Timeout: requestTimeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -116,7 +119,7 @@ func roots(file string) (*x509.CertPool, error) {
 	if err != nil {
 		return nil, errors.New("cannot load system trust for GitLab")
 	}
-	for rest := strings.TrimSpace(string(data)); ; rest = strings.TrimSpace(rest) {
+	for rest := strings.TrimSpace(string(data)); ; {
 		if !strings.HasPrefix(rest, "-----BEGIN CERTIFICATE-----") {
 			return nil, errors.New("invalid GitLab CA certificate bundle")
 		}
@@ -149,6 +152,10 @@ func opaqueToken(value string) bool {
 }
 
 func (c *Client) get(ctx context.Context, resource string, out any) (http.Header, error) {
+	return c.request(ctx, http.MethodGet, c.endpoint+resource, http.NoBody, out)
+}
+
+func (c *Client) request(ctx context.Context, method, target string, body io.Reader, out any) (http.Header, error) {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -166,16 +173,21 @@ func (c *Client) get(ctx context.Context, resource string, out any) (http.Header
 	if time.Now().UnixNano() < c.blocked.Load() {
 		return nil, rateLimited
 	}
-	return c.getJSON(ctx, resource, out)
-}
-
-func (c *Client) getJSON(ctx context.Context, resource string, out any) (http.Header, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint+resource, http.NoBody)
+	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
 		return nil, vcs.UpstreamError("cannot construct GitLab API request")
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Private-Token", c.token)
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	} else {
+		req.Header.Set("Private-Token", c.token)
+	}
+	return c.do(ctx, req, out)
+}
+
+func (c *Client) do(ctx context.Context, req *http.Request, out any) (http.Header, error) {
 	resp, err := c.http.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
