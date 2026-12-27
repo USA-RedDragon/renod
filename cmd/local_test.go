@@ -17,7 +17,7 @@ func TestManualLocalQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := map[string]string{"JOBS_RUNNER": "local", "JOBS_STATE_DIR": filepath.Join(dir, "queue"), "JOBS_TEMPLATE": "job.yaml", "JOBS_COMMAND": "/unavailable/renovate"}
+	env := map[string]string{"JOBS_RUNNER": "local", "JOBS_STATE_DIR": filepath.Join(dir, "queue"), jobsTemplateEnv: "job.yaml", "JOBS_COMMAND": "/unavailable/renovate"}
 	root := command(t, "http://127.0.0.1:1", env, "run", fixtureRepo, "bad", "example-org/tail")
 	var out bytes.Buffer
 	root.SetOut(&out)

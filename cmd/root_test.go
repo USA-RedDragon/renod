@@ -36,9 +36,10 @@ import (
 )
 
 const (
-	fixtureRepo = "example-org/app"
-	jobsPath    = "/apis/batch/v1/namespaces/renovate/jobs"
-	emptyJobs   = `{"apiVersion":"batch/v1","kind":"JobList","items":[]}`
+	jobsTemplateEnv = "JOBS_TEMPLATE"
+	fixtureRepo     = "example-org/app"
+	jobsPath        = "/apis/batch/v1/namespaces/renovate/jobs"
+	emptyJobs       = `{"apiVersion":"batch/v1","kind":"JobList","items":[]}`
 )
 
 func fileFixture(t *testing.T, name, data string) string {
@@ -72,7 +73,7 @@ contexts:
     cluster: local
 current-context: local
 `, kubernetesURL)),
-		"JOBS_TEMPLATE": fileFixture(t, "job.yaml", `apiVersion: batch/v1
+		jobsTemplateEnv: fileFixture(t, "job.yaml", `apiVersion: batch/v1
 kind: Job
 spec:
   template:
