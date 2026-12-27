@@ -55,6 +55,25 @@ func TestSweepContinuesAfterErrors(t *testing.T) {
 	}
 }
 
+func TestSweepStopsOnCancellation(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	l := &lister{repos: []github.Repository{{FullName: repoA}, {FullName: "example-org/b"}}}
+	var attempted []string
+	s := sweep.New(l, filter.New([]string{"example-org/*"}, true), func(_ context.Context, name string) error {
+		attempted = append(attempted, name)
+		cancel()
+		return nil
+	}, metrics.New(prometheus.NewRegistry()))
+	if err := s.Sweep(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("got %v, want context cancellation", err)
+	}
+	if want := []string{repoA}; !slices.Equal(attempted, want) {
+		t.Errorf("attempted %q, want %q", attempted, want)
+	}
+}
+
 func TestRun(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

@@ -38,6 +38,9 @@ func (s *Sweeper) Sweep(ctx context.Context) error {
 	errs := []error{err}
 	selected := 0
 	for _, repo := range repos {
+		if ctx.Err() != nil {
+			break
+		}
 		if !s.filter.Match(repo) {
 			continue
 		}
@@ -46,7 +49,7 @@ func (s *Sweeper) Sweep(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("queue %s: %w", repo.FullName, err))
 		}
 	}
-	if err := errors.Join(errs...); err != nil {
+	if err := errors.Join(append(errs, ctx.Err())...); err != nil {
 		s.metrics.Sweeps.WithLabelValues("failure").Inc()
 		return err
 	}
