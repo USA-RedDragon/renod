@@ -45,8 +45,10 @@ func (q *Controller) signal(change Change) {
 	}
 }
 
+var repositoryPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$`)
+
 func validRepository(name string) bool {
-	return regexp.MustCompile(`^[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$`).MatchString(name)
+	return repositoryPattern.MatchString(name)
 }
 
 func (q *Controller) lock(ctx context.Context) error {

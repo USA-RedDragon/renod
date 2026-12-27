@@ -169,9 +169,11 @@ func repositoryHash(repository string) string {
 	return hex.EncodeToString(sum[:])[:hashLength]
 }
 
+var slugPattern = regexp.MustCompile(`[^a-z0-9]+`)
+
 func jobName(repository, previousUID string) string {
 	_, name, _ := strings.Cut(strings.ToLower(repository), "/")
-	slug := regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(name, "-")
+	slug := slugPattern.ReplaceAllString(name, "-")
 	if len(slug) > maxSlug {
 		slug = slug[:maxSlug]
 	}
