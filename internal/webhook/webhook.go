@@ -11,12 +11,16 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
+	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/filter"
 	"github.com/USA-RedDragon/renovate-server/internal/github"
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 )
+
+const deliveryTimeout = 7 * time.Second
 
 const (
 	// GitHub caps payloads at 25 MB.
@@ -134,15 +138,32 @@ func eventLabel(event string) string {
 	}
 }
 
-func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func readBody(w http.ResponseWriter, r *http.Request, deadline time.Time) ([]byte, bool) {
+	if err := http.NewResponseController(w).SetReadDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		http.Error(w, "cannot set payload read deadline", http.StatusServiceUnavailable)
+		return nil, false
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
-	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
-			return
-		}
+	var tooLarge *http.MaxBytesError
+	switch {
+	case err == nil:
+		return body, true
+	case errors.As(err, &tooLarge):
+		http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		http.Error(w, "timed out reading the payload", http.StatusServiceUnavailable)
+	default:
 		http.Error(w, "cannot read the payload", http.StatusBadRequest)
+	}
+	return nil, false
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), deliveryTimeout)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	body, ok := readBody(w, r, deadline)
+	if !ok {
 		return
 	}
 	if !h.verify(body, r.Header.Get("X-Hub-Signature-256")) {
@@ -163,10 +184,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	queued, failed := 0, 0
 	for _, repo := range targets(event, &p) {
+		if ctx.Err() != nil {
+			break
+		}
 		if !h.filter.Match(repo) {
 			continue
 		}
-		if err := h.enqueue(r.Context(), repo.FullName); err != nil {
+		if err := h.enqueue(ctx, repo.FullName); err != nil {
 			slog.Error("Failed to queue a run", "repository", repo.FullName, "event", event, "error", err)
 			failed++
 			continue
@@ -174,6 +198,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		queued++
 	}
 	switch {
+	case ctx.Err() != nil:
+		count(resultFailed)
+		http.Error(w, "delivery canceled before all runs were queued", http.StatusServiceUnavailable)
 	case failed > 0:
 		count(resultFailed)
 		http.Error(w, "failed to queue a run", http.StatusInternalServerError)
