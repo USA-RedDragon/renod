@@ -6,7 +6,7 @@ Runs the [Renovate](https://github.com/renovatebot/renovate) CLI in Kubernetes J
 
 ## How it works
 
-Each run is a Job made from a manifest you supply. A waiting run is a suspended Job, so the Kubernetes API holds the whole queue and there is no database. A restart loses nothing.
+In Kubernetes each run is a Job made from a manifest you supply. A waiting run is a suspended Job, so the Kubernetes API holds the whole queue. The local runner uses files instead. Neither needs a database.
 
 - A repository has at most one waiting Job and one running Job. A webhook or manual request that arrives during a run queues another run after it.
 - Webhook and manual runs start before scheduled ones. Otherwise the oldest starts first.
@@ -119,7 +119,30 @@ The server needs the verbs shown above. The `run` command needs `list`, `create`
 renovate-server run example-org/app
 ```
 
-This queues a run without acquiring the Lease, and the leader starts it. It reads the same configuration as the server, so run it in the server's container. For GitLab, `run` checks the local repository allowlist; the server verifies the worker's access before starting the Job.
+This queues a run without taking leadership or requesting a token. It does not wait for a server to be running. Use the same configuration as the server: run it in the server's container for Kubernetes, or as the same user on the same host for local runs. Manual requests do not apply repository globs.
+
+## Local runner
+
+**Only use trusted repositories and tools.** The local runner is for development and demos on Linux and macOS. It runs as the server user, not in a sandbox. Use a dedicated disposable account. A worker can read same-user files, process environments and sockets, change queue state, escape its process group and reach internal networks. There are no built-in CPU, memory or egress limits. Do not use this mode if workers must be unable to access server credentials.
+
+Install Renovate and its tools on the host. Keep the GitHub App settings, restrict `repositories` to trusted projects, and replace the `jobs` section in your server configuration. For example, to preview changes without opening PRs:
+
+```yaml
+jobs:
+  runner: local
+  state-dir: /home/demo/.local/state/renovate-server
+  command: [/usr/local/bin/renovate]
+  env: {RENOVATE_DRY_RUN: full}
+  retention: 10m
+```
+
+Use a private, persistent directory on a local disk, with an absolute path and no symlinks. The server creates it with mode `0700`. Use one directory per installation; never copy, replace or share a live queue across hosts. All instances and `run` must agree on the App, endpoint and worker settings. A file lock elects one leader for sweeps and dispatch. It watches the queue directory and checks capacity again before each worker starts.
+
+The command runs directly with literal arguments. The default `renovate` is resolved on `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`. Workers get a fresh working directory, home, temp and cache, JSON logging, global tools and the same four managed Renovate variables as Kubernetes. They do not inherit the server environment. Use only nonsecret arguments and `jobs.env` literals: queue records store them. If set, `jobs.worker-config` must point to a separate trusted standalone Renovate file without credentials or relative imports. Paths are saved at enqueue, not the contents of those files.
+
+A detached supervisor enforces `jobs.deadline` from launch, not enqueue (default and maximum one hour). It sends TERM to the worker process group, then KILL after up to ten seconds. Failures and timeouts do not automatically rerun. Under `attempts/<attempt>` the supervisor rotates `stdout.log` and `stderr.log` at 1 MiB each, keeping one previous file per stream. Treat logs as sensitive. The server keeps the repository token in a separate private file until cleanup, not for history. After cleanup and rerun handling, it deletes the attempt and logs by default. Positive retention runs from completion. A crash before token persistence can leave a grant valid until expiry.
+
+Restart only the server process to keep runs alive; configure your service manager not to kill supervisors with it. A new leader adopts running work. If a supervisor disappears without recording completion, the server logs the attempt ID and keeps its slot occupied. Do not assume the deadline stopped the worker. Verify the worker and all descendants have stopped, for example after a host reboot. `worker.json` is diagnostic only; never signal a PID from it without verifying identity. **Only after confirming termination**, put the exact attempt ID in a mode `0600` file named `attempts/<attempt>/confirmed-stopped` under the state directory. On its next active-run check the leader marks that attempt failed and resumes cleanup. Never delete lock files to force a restart.
 
 ## Endpoints
 
@@ -138,38 +161,45 @@ Configuration is read from `config.yaml` in the working directory (or the file p
 
 <!-- configulator:begin -->
 
-| Key                      | Type           | Default                  | Environment              | Flag                       | Description                                                                                     |
-|--------------------------|----------------|--------------------------|--------------------------|----------------------------|-------------------------------------------------------------------------------------------------|
-| `log-level`              | string         | `info`                   | `LOG_LEVEL`              | `--log-level`              | Logging level for the application. One of debug, info, warn, or error                           |
-| `http.bind`              | string         | `[::]`                   | `HTTP_BIND`              | `--http.bind`              | Address to listen on. The default, [::], listens on all interfaces                              |
-| `http.port`              | integer        | `8080`                   | `HTTP_PORT`              | `--http.port`              | Port to listen on (1-65535)                                                                     |
-| `provider`               | string         | `github`                 | `PROVIDER`               | `--provider`               | Version control provider: github, gitea, forgejo or gitlab                                      |
-| `forgejo.endpoint`       | string         |                          | `FORGEJO_ENDPOINT`       | `--forgejo.endpoint`       | HTTPS instance root, including any subpath, without /api/v1 (required when selected)            |
-| `forgejo.token`          | string         |                          | `FORGEJO_TOKEN`          | `--forgejo.token`          | Dedicated bot access token (required when selected) (secret)                                    |
-| `forgejo.webhook-secret` | string         |                          | `FORGEJO_WEBHOOK_SECRET` | `--forgejo.webhook-secret` | Native JSON webhook signing secret (required when selected) (secret)                            |
-| `forgejo.ca-file`        | string         |                          | `FORGEJO_CA_FILE`        | `--forgejo.ca-file`        | Optional path to a PEM CA bundle for the server's API requests                                  |
-| `gitea.endpoint`         | string         |                          | `GITEA_ENDPOINT`         | `--gitea.endpoint`         | HTTPS instance root, including any subpath, without /api/v1 (required when selected)            |
-| `gitea.token`            | string         |                          | `GITEA_TOKEN`            | `--gitea.token`            | Dedicated bot access token (required when selected) (secret)                                    |
-| `gitea.webhook-secret`   | string         |                          | `GITEA_WEBHOOK_SECRET`   | `--gitea.webhook-secret`   | Native JSON webhook signing secret (required when selected) (secret)                            |
-| `gitea.ca-file`          | string         |                          | `GITEA_CA_FILE`          | `--gitea.ca-file`          | Optional path to a PEM CA bundle for the server's API requests                                  |
-| `github.endpoint`        | string         | `https://api.github.com` | `GITHUB_ENDPOINT`        | `--github.endpoint`        | Absolute HTTP(S) GitHub REST API URL without credentials, query or fragment                     |
-| `github.app-id`          | integer        |                          | `GITHUB_APP_ID`          | `--github.app-id`          | GitHub App ID (required for github)                                                             |
-| `github.private-key`     | string         |                          | `GITHUB_PRIVATE_KEY`     | `--github.private-key`     | GitHub App private key in PEM form (required for github) (secret)                               |
-| `github.webhook-secret`  | string         |                          | `GITHUB_WEBHOOK_SECRET`  | `--github.webhook-secret`  | Secret that GitHub signs webhook deliveries with (required for github) (secret)                 |
-| `github.ignore-bots`     | boolean        | `false`                  | `GITHUB_IGNORE_BOTS`     | `--github.ignore-bots`     | Ignore issue and pull request webhook events sent by other bots                                 |
-| `gitlab.endpoint`        | string         |                          | `GITLAB_ENDPOINT`        | `--gitlab.endpoint`        | HTTPS GitLab API v4 root, including any instance subpath (required for gitlab)                  |
-| `gitlab.token`           | string         |                          | `GITLAB_TOKEN`           | `--gitlab.token`           | Dedicated GitLab worker token with Developer role and api scope (required for gitlab) (secret)  |
-| `gitlab.webhook-mode`    | string         | `signing`                | `GITLAB_WEBHOOK_MODE`    | `--gitlab.webhook-mode`    | GitLab webhook authentication: signing, token (legacy), or disabled                             |
-| `gitlab.webhook-secret`  | string         |                          | `GITLAB_WEBHOOK_SECRET`  | `--gitlab.webhook-secret`  | GitLab signing token or legacy secret matching webhook-mode (required unless disabled) (secret) |
-| `gitlab.ca-file`         | string         |                          | `GITLAB_CA_FILE`         | `--gitlab.ca-file`         | Optional PEM CA bundle for the server's GitLab API requests                                     |
-| `repositories`           | list of string |                          | `REPOSITORIES`           | `--repositories`           | At least one repository glob, such as example-org/*. Matching ignores case (required)           |
-| `forks`                  | boolean        | `true`                   | `FORKS`                  | `--forks`                  | Run on repositories that are forks                                                              |
-| `schedule.enabled`       | boolean        | `true`                   | `SCHEDULE_ENABLED`       | `--schedule.enabled`       | Queue every repository at startup and then once per interval                                    |
-| `schedule.interval`      | string         | `1h`                     | `SCHEDULE_INTERVAL`      | `--schedule.interval`      | Time between sweeps                                                                             |
-| `jobs.template`          | string         | `job.yaml`               | `JOBS_TEMPLATE`          | `--jobs.template`          | Path of the Kubernetes Job manifest that each run is made from                                  |
-| `jobs.concurrency`       | integer        | `2`                      | `JOBS_CONCURRENCY`       | `--jobs.concurrency`       | Number of Renovate Jobs that run at the same time                                               |
-| `kubernetes.namespace`   | string         |                          | `KUBERNETES_NAMESPACE`   | `--kubernetes.namespace`   | Namespace of the Jobs. Defaults to the namespace of the pod                                     |
-| `kubernetes.kubeconfig`  | string         |                          | `KUBERNETES_KUBECONFIG`  | `--kubernetes.kubeconfig`  | Path of a kubeconfig file. Defaults to the service account of the pod                           |
+| Key                      | Type           | Default                  | Environment              | Flag                       | Description                                                                                                 |
+|--------------------------|----------------|--------------------------|--------------------------|----------------------------|-------------------------------------------------------------------------------------------------------------|
+| `log-level`              | string         | `info`                   | `LOG_LEVEL`              | `--log-level`              | Logging level for the application. One of debug, info, warn, or error                                       |
+| `http.bind`              | string         | `[::]`                   | `HTTP_BIND`              | `--http.bind`              | Address to listen on. The default, [::], listens on all interfaces                                          |
+| `http.port`              | integer        | `8080`                   | `HTTP_PORT`              | `--http.port`              | Port to listen on (1-65535)                                                                                 |
+| `provider`               | string         | `github`                 | `PROVIDER`               | `--provider`               | Version control provider: github, gitea, forgejo or gitlab                                                  |
+| `forgejo.endpoint`       | string         |                          | `FORGEJO_ENDPOINT`       | `--forgejo.endpoint`       | HTTPS instance root, including any subpath, without /api/v1 (required when selected)                        |
+| `forgejo.token`          | string         |                          | `FORGEJO_TOKEN`          | `--forgejo.token`          | Dedicated bot access token (required when selected) (secret)                                                |
+| `forgejo.webhook-secret` | string         |                          | `FORGEJO_WEBHOOK_SECRET` | `--forgejo.webhook-secret` | Native JSON webhook signing secret (required when selected) (secret)                                        |
+| `forgejo.ca-file`        | string         |                          | `FORGEJO_CA_FILE`        | `--forgejo.ca-file`        | Optional path to a PEM CA bundle for the server's API requests                                              |
+| `gitea.endpoint`         | string         |                          | `GITEA_ENDPOINT`         | `--gitea.endpoint`         | HTTPS instance root, including any subpath, without /api/v1 (required when selected)                        |
+| `gitea.token`            | string         |                          | `GITEA_TOKEN`            | `--gitea.token`            | Dedicated bot access token (required when selected) (secret)                                                |
+| `gitea.webhook-secret`   | string         |                          | `GITEA_WEBHOOK_SECRET`   | `--gitea.webhook-secret`   | Native JSON webhook signing secret (required when selected) (secret)                                        |
+| `gitea.ca-file`          | string         |                          | `GITEA_CA_FILE`          | `--gitea.ca-file`          | Optional path to a PEM CA bundle for the server's API requests                                              |
+| `github.endpoint`        | string         | `https://api.github.com` | `GITHUB_ENDPOINT`        | `--github.endpoint`        | Absolute HTTP(S) GitHub REST API URL without credentials, query or fragment                                 |
+| `github.app-id`          | integer        |                          | `GITHUB_APP_ID`          | `--github.app-id`          | GitHub App ID (required for github)                                                                         |
+| `github.private-key`     | string         |                          | `GITHUB_PRIVATE_KEY`     | `--github.private-key`     | GitHub App private key in PEM form (required for github) (secret)                                           |
+| `github.webhook-secret`  | string         |                          | `GITHUB_WEBHOOK_SECRET`  | `--github.webhook-secret`  | Secret that GitHub signs webhook deliveries with (required for github) (secret)                             |
+| `github.ignore-bots`     | boolean        | `false`                  | `GITHUB_IGNORE_BOTS`     | `--github.ignore-bots`     | Ignore issue and pull request webhook events sent by other bots                                             |
+| `gitlab.endpoint`        | string         |                          | `GITLAB_ENDPOINT`        | `--gitlab.endpoint`        | HTTPS GitLab API v4 root, including any instance subpath (required for gitlab)                              |
+| `gitlab.token`           | string         |                          | `GITLAB_TOKEN`           | `--gitlab.token`           | Dedicated GitLab worker token with Developer role and api scope (required for gitlab) (secret)              |
+| `gitlab.webhook-mode`    | string         | `signing`                | `GITLAB_WEBHOOK_MODE`    | `--gitlab.webhook-mode`    | GitLab webhook authentication: signing, token (legacy), or disabled                                         |
+| `gitlab.webhook-secret`  | string         |                          | `GITLAB_WEBHOOK_SECRET`  | `--gitlab.webhook-secret`  | GitLab signing token or legacy secret matching webhook-mode (required unless disabled) (secret)             |
+| `gitlab.ca-file`         | string         |                          | `GITLAB_CA_FILE`         | `--gitlab.ca-file`         | Optional PEM CA bundle for the server's GitLab API requests                                                 |
+| `repositories`           | list of string |                          | `REPOSITORIES`           | `--repositories`           | At least one repository glob, such as example-org/*. Matching ignores case (required)                       |
+| `forks`                  | boolean        | `true`                   | `FORKS`                  | `--forks`                  | Run on repositories that are forks                                                                          |
+| `schedule.enabled`       | boolean        | `true`                   | `SCHEDULE_ENABLED`       | `--schedule.enabled`       | Queue every repository at startup and then once per interval                                                |
+| `schedule.interval`      | string         | `1h`                     | `SCHEDULE_INTERVAL`      | `--schedule.interval`      | Time between sweeps                                                                                         |
+| `jobs.runner`            | string         | `kubernetes`             | `JOBS_RUNNER`            | `--jobs.runner`            | Execution backend: kubernetes or local (trusted repositories only)                                          |
+| `jobs.state-dir`         | string         |                          | `JOBS_STATE_DIR`         | `--jobs.state-dir`         | Local only: absolute path to a private persistent queue directory on this host                              |
+| `jobs.deadline`          | string         |                          | `JOBS_DEADLINE`          | `--jobs.deadline`          | Local only: positive run deadline up to the platform token lifetime (default one hour)                      |
+| `jobs.retention`         | string         | `0s`                     | `JOBS_RETENTION`         | `--jobs.retention`         | Local only: keep settled runs and worker logs for this long after completion                                |
+| `jobs.command`           | list of string | `renovate`               | `JOBS_COMMAND`           | `--jobs.command`           | Local only: renovate or an absolute executable, followed by literal arguments                               |
+| `jobs.env`               | map of string  |                          | —                        | —                          | Local only, file only: nonsecret LOG_LEVEL, LOG_FORMAT, RENOVATE_DRY_RUN or RENOVATE_BINARY_SOURCE literals |
+| `jobs.worker-config`     | string         |                          | `JOBS_WORKER_CONFIG`     | `--jobs.worker-config`     | Local only: absolute path to a trusted standalone Renovate configuration, not the server configuration      |
+| `jobs.template`          | string         | `job.yaml`               | `JOBS_TEMPLATE`          | `--jobs.template`          | Path of the Kubernetes Job manifest that each run is made from                                              |
+| `jobs.concurrency`       | integer        | `2`                      | `JOBS_CONCURRENCY`       | `--jobs.concurrency`       | Number of Renovate Jobs that run at the same time                                                           |
+| `kubernetes.namespace`   | string         |                          | `KUBERNETES_NAMESPACE`   | `--kubernetes.namespace`   | Namespace of the Jobs. Defaults to the namespace of the pod                                                 |
+| `kubernetes.kubeconfig`  | string         |                          | `KUBERNETES_KUBECONFIG`  | `--kubernetes.kubeconfig`  | Path of a kubeconfig file. Defaults to the service account of the pod                                       |
 
 <!-- configulator:end -->
 

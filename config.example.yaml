@@ -65,6 +65,21 @@ schedule:
   interval: "1h"
 # Renovate Jobs
 jobs:
+  # Execution backend: kubernetes or local (trusted repositories only)
+  runner: "kubernetes"
+  # Local only: absolute path to a private persistent queue directory on this host
+  # state-dir: ""
+  # Local only: positive run deadline up to the platform token lifetime (default one hour)
+  # deadline: "0s"
+  # Local only: keep settled runs and worker logs for this long after completion
+  retention: "0s"
+  # Local only: renovate or an absolute executable, followed by literal arguments
+  command: ["renovate"]
+  # Local only, file only: nonsecret LOG_LEVEL, LOG_FORMAT, RENOVATE_DRY_RUN or RENOVATE_BINARY_SOURCE literals
+  # env:
+  #   example: ""
+  # Local only: absolute path to a trusted standalone Renovate configuration, not the server configuration
+  # worker-config: ""
   # Path of the Kubernetes Job manifest that each run is made from
   template: "job.yaml"
   # Number of Renovate Jobs that run at the same time
