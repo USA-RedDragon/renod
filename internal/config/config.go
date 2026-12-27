@@ -68,8 +68,15 @@ type Schedule struct {
 
 // Jobs is the configuration of the Renovate Jobs.
 type Jobs struct {
-	Template    string `name:"template" description:"Path of the Kubernetes Job manifest that each run is made from" default:"job.yaml"`
-	Concurrency int    `name:"concurrency" description:"Number of Renovate Jobs that run at the same time" default:"2"`
+	Runner       string            `name:"runner" description:"Execution backend: kubernetes or local (trusted repositories only)" default:"kubernetes"`
+	StateDir     string            `name:"state-dir" description:"Local only: absolute path to a private persistent queue directory on this host"`
+	Deadline     *time.Duration    `name:"deadline" description:"Local only: positive run deadline up to the platform token lifetime (default one hour)"`
+	Retention    time.Duration     `name:"retention" description:"Local only: keep settled runs and worker logs for this long after completion" default:"0s"`
+	Command      []string          `name:"command" description:"Local only: renovate or an absolute executable, followed by literal arguments" default:"renovate"`
+	Env          map[string]string `name:"env" description:"Local only, file only: nonsecret LOG_LEVEL, LOG_FORMAT, RENOVATE_DRY_RUN or RENOVATE_BINARY_SOURCE literals"`
+	WorkerConfig string            `name:"worker-config" description:"Local only: absolute path to a trusted standalone Renovate configuration, not the server configuration"`
+	Template     string            `name:"template" description:"Path of the Kubernetes Job manifest that each run is made from" default:"job.yaml"`
+	Concurrency  int               `name:"concurrency" description:"Number of Renovate Jobs that run at the same time" default:"2"`
 }
 
 // Kubernetes is the configuration of the Kubernetes client.
@@ -117,7 +124,7 @@ func (c Config) Validate() error {
 	if c.Jobs.Concurrency < 1 {
 		return ErrInvalidConcurrency
 	}
-	return nil
+	return c.Jobs.validate()
 }
 
 func (c Config) validateProvider() error {

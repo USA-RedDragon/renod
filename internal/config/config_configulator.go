@@ -55,8 +55,15 @@ type scheduleShadow struct {
 }
 
 type jobsShadow struct {
-	Template    *string `json:"template"    toml:"template"    yaml:"template"`
-	Concurrency *int    `json:"concurrency" toml:"concurrency" yaml:"concurrency"`
+	Runner       *string            `json:"runner"        toml:"runner"        yaml:"runner"`
+	StateDir     *string            `json:"state-dir"     toml:"state-dir"     yaml:"state-dir"`
+	Deadline     *impl.Duration     `json:"deadline"      toml:"deadline"      yaml:"deadline"`
+	Retention    *impl.Duration     `json:"retention"     toml:"retention"     yaml:"retention"`
+	Command      *[]string          `json:"command"       toml:"command"       yaml:"command"`
+	Env          *map[string]string `json:"env"           toml:"env"           yaml:"env"`
+	WorkerConfig *string            `json:"worker-config" toml:"worker-config" yaml:"worker-config"`
+	Template     *string            `json:"template"      toml:"template"      yaml:"template"`
+	Concurrency  *int               `json:"concurrency"   toml:"concurrency"   yaml:"concurrency"`
 }
 
 type kubernetesShadow struct {
@@ -89,7 +96,7 @@ func ConfigSchema() *configulator.Schema[Config] {
 	}
 }
 
-func configApplyDefaults(cfg *Config, _ string, set configulator.SetOrigin) error {
+func configApplyDefaults(cfg *Config, sep string, set configulator.SetOrigin) error {
 	cfg.LogLevel = LogLevel("info")
 	set("log-level", configulator.LayerDefault, "default tag")
 	cfg.HTTP.Bind = "[::]"
@@ -110,6 +117,15 @@ func configApplyDefaults(cfg *Config, _ string, set configulator.SetOrigin) erro
 	set("schedule.enabled", configulator.LayerDefault, "default tag")
 	cfg.Schedule.Interval = time.Duration(int64(3600000000000))
 	set("schedule.interval", configulator.LayerDefault, "default tag")
+	cfg.Jobs.Runner = "kubernetes"
+	set("jobs.runner", configulator.LayerDefault, "default tag")
+	cfg.Jobs.Retention = time.Duration(int64(0))
+	set("jobs.retention", configulator.LayerDefault, "default tag")
+	{
+		lst := impl.SplitList("renovate", sep)
+		cfg.Jobs.Command = lst
+		set("jobs.command", configulator.LayerDefault, "default tag")
+	}
 	cfg.Jobs.Template = "job.yaml"
 	set("jobs.template", configulator.LayerDefault, "default tag")
 	cfg.Jobs.Concurrency = 2
@@ -253,6 +269,49 @@ func (s *configShadow) applyTo(cfg *Config, _ string, set configulator.SetOrigin
 		}
 	}
 	if s.Jobs != nil {
+		if s.Jobs.Runner != nil {
+			cfg.Jobs.Runner = *s.Jobs.Runner
+			set("jobs.runner", configulator.LayerFile, file)
+		}
+		if s.Jobs.StateDir != nil {
+			cfg.Jobs.StateDir = *s.Jobs.StateDir
+			set("jobs.state-dir", configulator.LayerFile, file)
+		}
+		if s.Jobs.Deadline != nil {
+			v, ok := s.Jobs.Deadline.Value()
+			if !ok {
+				return &configulator.OpaqueSpellingError{
+					Hint: "\"30s\"",
+					Path: "jobs.deadline",
+				}
+			}
+			pv := v
+			cfg.Jobs.Deadline = &pv
+			set("jobs.deadline", configulator.LayerFile, file)
+		}
+		if s.Jobs.Retention != nil {
+			v, ok := s.Jobs.Retention.Value()
+			if !ok {
+				return &configulator.OpaqueSpellingError{
+					Hint: "\"30s\"",
+					Path: "jobs.retention",
+				}
+			}
+			cfg.Jobs.Retention = v
+			set("jobs.retention", configulator.LayerFile, file)
+		}
+		if s.Jobs.Command != nil {
+			cfg.Jobs.Command = *s.Jobs.Command
+			set("jobs.command", configulator.LayerFile, file)
+		}
+		if s.Jobs.Env != nil {
+			cfg.Jobs.Env = *s.Jobs.Env
+			set("jobs.env", configulator.LayerFile, file)
+		}
+		if s.Jobs.WorkerConfig != nil {
+			cfg.Jobs.WorkerConfig = *s.Jobs.WorkerConfig
+			set("jobs.worker-config", configulator.LayerFile, file)
+		}
 		if s.Jobs.Template != nil {
 			cfg.Jobs.Template = *s.Jobs.Template
 			set("jobs.template", configulator.LayerFile, file)
@@ -435,6 +494,50 @@ func configApplyEnv(cfg *Config, ec configulator.EnvContext, set configulator.Se
 		cfg.Schedule.Interval = d
 		set("schedule.interval", configulator.LayerEnv, n)
 	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "jobs", "runner"); ok {
+		cfg.Jobs.Runner = v
+		set("jobs.runner", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "jobs", "state-dir"); ok {
+		cfg.Jobs.StateDir = v
+		set("jobs.state-dir", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "jobs", "deadline"); ok {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.deadline",
+				Source: n,
+				Value:  v,
+			}
+		}
+		pv := d
+		cfg.Jobs.Deadline = &pv
+		set("jobs.deadline", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "jobs", "retention"); ok {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.retention",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.Jobs.Retention = d
+		set("jobs.retention", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "jobs", "command"); ok {
+		lst := impl.SplitList(v, ec.ArraySeparator)
+		cfg.Jobs.Command = lst
+		set("jobs.command", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "jobs", "worker-config"); ok {
+		cfg.Jobs.WorkerConfig = v
+		set("jobs.worker-config", configulator.LayerEnv, n)
+	}
 	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "jobs", "template"); ok {
 		cfg.Jobs.Template = v
 		set("jobs.template", configulator.LayerEnv, n)
@@ -499,6 +602,12 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 		"forks",
 		"schedule" + o.Separator + "enabled",
 		"schedule" + o.Separator + "interval",
+		"jobs" + o.Separator + "runner",
+		"jobs" + o.Separator + "state-dir",
+		"jobs" + o.Separator + "deadline",
+		"jobs" + o.Separator + "retention",
+		"jobs" + o.Separator + "command",
+		"jobs" + o.Separator + "worker-config",
 		"jobs" + o.Separator + "template",
 		"jobs" + o.Separator + "concurrency",
 		"kubernetes" + o.Separator + "namespace",
@@ -544,10 +653,17 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 	fs.Bool(names[23], true, "Run on repositories that are forks")
 	fs.Bool(names[24], true, "Queue every repository at startup and then once per interval")
 	fs.Duration(names[25], time.Duration(int64(3600000000000)), "Time between sweeps")
-	fs.String(names[26], "job.yaml", "Path of the Kubernetes Job manifest that each run is made from")
-	fs.Var(impl.NewInt(2), names[27], "Number of Renovate Jobs that run at the same time")
-	fs.String(names[28], "", "Namespace of the Jobs. Defaults to the namespace of the pod")
-	fs.String(names[29], "", "Path of a kubeconfig file. Defaults to the service account of the pod")
+	fs.String(names[26], "kubernetes", "Execution backend: kubernetes or local (trusted repositories only)")
+	fs.String(names[27], "", "Local only: absolute path to a private persistent queue directory on this host")
+	fs.Duration(names[28], 0, "Local only: positive run deadline up to the platform token lifetime (default one hour)")
+	fs.Duration(names[29], time.Duration(int64(0)), "Local only: keep settled runs and worker logs for this long after completion")
+	fs.StringSlice(names[30], nil, "Local only: renovate or an absolute executable, followed by literal arguments")
+	fs.Lookup(names[30]).DefValue = "[renovate]"
+	fs.String(names[31], "", "Local only: absolute path to a trusted standalone Renovate configuration, not the server configuration")
+	fs.String(names[32], "job.yaml", "Path of the Kubernetes Job manifest that each run is made from")
+	fs.Var(impl.NewInt(2), names[33], "Number of Renovate Jobs that run at the same time")
+	fs.String(names[34], "", "Namespace of the Jobs. Defaults to the namespace of the pod")
+	fs.String(names[35], "", "Path of a kubeconfig file. Defaults to the service account of the pod")
 	return nil
 }
 
@@ -863,6 +979,79 @@ func configApplyPFlags(cfg *Config, fs *pflag.FlagSet, o *cpflag.Options, _ stri
 		}
 		cfg.Schedule.Interval = v
 		set("schedule.interval", configulator.LayerCLI, "--"+n)
+	}
+	if n := "jobs" + o.Separator + "runner"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.runner",
+				Source: "--" + n,
+			}
+		}
+		cfg.Jobs.Runner = v
+		set("jobs.runner", configulator.LayerCLI, "--"+n)
+	}
+	if n := "jobs" + o.Separator + "state-dir"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.state-dir",
+				Source: "--" + n,
+			}
+		}
+		cfg.Jobs.StateDir = v
+		set("jobs.state-dir", configulator.LayerCLI, "--"+n)
+	}
+	if n := "jobs" + o.Separator + "deadline"; fs.Changed(n) {
+		v, err := fs.GetDuration(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.deadline",
+				Source: "--" + n,
+			}
+		}
+		pv := v
+		cfg.Jobs.Deadline = &pv
+		set("jobs.deadline", configulator.LayerCLI, "--"+n)
+	}
+	if n := "jobs" + o.Separator + "retention"; fs.Changed(n) {
+		v, err := fs.GetDuration(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.retention",
+				Source: "--" + n,
+			}
+		}
+		cfg.Jobs.Retention = v
+		set("jobs.retention", configulator.LayerCLI, "--"+n)
+	}
+	if n := "jobs" + o.Separator + "command"; fs.Changed(n) {
+		v, err := fs.GetStringSlice(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.command",
+				Source: "--" + n,
+			}
+		}
+		cfg.Jobs.Command = v
+		set("jobs.command", configulator.LayerCLI, "--"+n)
+	}
+	if n := "jobs" + o.Separator + "worker-config"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.worker-config",
+				Source: "--" + n,
+			}
+		}
+		cfg.Jobs.WorkerConfig = v
+		set("jobs.worker-config", configulator.LayerCLI, "--"+n)
 	}
 	if n := "jobs" + o.Separator + "template"; fs.Changed(n) {
 		v, err := fs.GetString(n)
@@ -1594,6 +1783,142 @@ func (s *jobsShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
 			return nil
 		}
 		switch key := tok.String(); key {
+		case "runner":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.Runner = &str
+			default:
+				return configJSONError(path+".runner", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		case "state-dir":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.StateDir = &str
+			default:
+				return configJSONError(path+".state-dir", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		case "deadline":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				var slot impl.Duration
+				if err := slot.UnmarshalText([]byte(v.String())); err != nil {
+					return configJSONError(path+".deadline", v, err)
+				}
+				s.Deadline = &slot
+			default:
+				return configJSONError(path+".deadline", v, fmt.Errorf("expected a text scalar (e.g. \"30s\"), got %v", v.Kind()))
+			}
+		case "retention":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				var slot impl.Duration
+				if err := slot.UnmarshalText([]byte(v.String())); err != nil {
+					return configJSONError(path+".retention", v, err)
+				}
+				s.Retention = &slot
+			default:
+				return configJSONError(path+".retention", v, fmt.Errorf("expected a text scalar (e.g. \"30s\"), got %v", v.Kind()))
+			}
+		case "command":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginArray {
+					return configJSONError(path+".command", open, fmt.Errorf("expected an array, got %v", open.Kind()))
+				}
+				out := []string{}
+				for dec.PeekKind() != jsontext.KindEndArray {
+					v, err := dec.ReadToken()
+					if err != nil {
+						return err
+					}
+					if v.Kind() != jsontext.KindString {
+						return configJSONError(path+".command"+"["+strconv.Itoa(len(out))+"]", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+					}
+					el := v.String()
+					out = append(out, el)
+				}
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+				s.Command = &out
+			}
+		case "env":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginObject {
+					return configJSONError(path+".env", open, fmt.Errorf("expected an object, got %v", open.Kind()))
+				}
+				out := map[string]string{}
+				for dec.PeekKind() != jsontext.KindEndObject {
+					kt, err := dec.ReadToken()
+					if err != nil {
+						return err
+					}
+					key := kt.String()
+					v, err := dec.ReadToken()
+					if err != nil {
+						return err
+					}
+					if v.Kind() != jsontext.KindString {
+						return configJSONError(path+".env"+"."+configQuoteKey(key), v, fmt.Errorf("expected a string, got %v", v.Kind()))
+					}
+					el := v.String()
+					out[key] = el
+				}
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+				s.Env = &out
+			}
+		case "worker-config":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.WorkerConfig = &str
+			default:
+				return configJSONError(path+".worker-config", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
 		case "template":
 			v, err := dec.ReadToken()
 			if err != nil {
@@ -1727,6 +2052,17 @@ func (c Config) PrintConfig() string {
 	fmt.Fprintf(&b, "forks = %v\n", c.Forks)
 	fmt.Fprintf(&b, "schedule.enabled = %v\n", c.Schedule.Enabled)
 	fmt.Fprintf(&b, "schedule.interval = %v\n", c.Schedule.Interval)
+	fmt.Fprintf(&b, "jobs.runner = %v\n", c.Jobs.Runner)
+	fmt.Fprintf(&b, "jobs.state-dir = %v\n", c.Jobs.StateDir)
+	if c.Jobs.Deadline == nil {
+		b.WriteString("jobs.deadline = <unset>\n")
+	} else {
+		fmt.Fprintf(&b, "jobs.deadline = %v\n", *c.Jobs.Deadline)
+	}
+	fmt.Fprintf(&b, "jobs.retention = %v\n", c.Jobs.Retention)
+	fmt.Fprintf(&b, "jobs.command = %v\n", c.Jobs.Command)
+	fmt.Fprintf(&b, "jobs.env = %v\n", c.Jobs.Env)
+	fmt.Fprintf(&b, "jobs.worker-config = %v\n", c.Jobs.WorkerConfig)
 	fmt.Fprintf(&b, "jobs.template = %v\n", c.Jobs.Template)
 	fmt.Fprintf(&b, "jobs.concurrency = %v\n", c.Jobs.Concurrency)
 	fmt.Fprintf(&b, "kubernetes.namespace = %v\n", c.Kubernetes.Namespace)
