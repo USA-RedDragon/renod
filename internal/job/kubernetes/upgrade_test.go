@@ -54,6 +54,28 @@ func TestFenceRetriesStatusConflict(t *testing.T) {
 	}
 }
 
+func TestRepeatedFenceConflictBlocksDispatch(t *testing.T) {
+	t.Parallel()
+	e := newFenceEnv(t, 1)
+	e.term(2)
+	e.enqueue(recoveryRepo, queue.TriggerSchedule, queue.Queued)
+	calls := 0
+	e.client.PrependReactor("patch", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		calls++
+		if calls <= 2 {
+			return true, nil, apierrors.NewConflict(a.GetResource().GroupResource(), recoveryRepo, errors.New("concurrent write"))
+		}
+		return false, nil, nil
+	})
+	if err := e.queue.Reconcile(t.Context()); !apierrors.IsConflict(err) || calls != 2 || len(e.tokens.minted) != 0 {
+		t.Fatalf("passes after two conflicts: writes=%d, minted=%d, err=%v", calls, len(e.tokens.minted), err)
+	}
+	e.reconcile()
+	if calls != 4 || e.running(recoveryRepo) != 1 {
+		t.Fatal("did not retry the fence before dispatch")
+	}
+}
+
 func TestLegacyStartAfterUpgrade(t *testing.T) {
 	t.Parallel()
 	for _, scenario := range []string{"upgrade", "rollback", "interrupted"} {

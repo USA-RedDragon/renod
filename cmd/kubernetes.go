@@ -15,6 +15,7 @@ type kubernetesClients struct {
 	watch   batchclient.BatchV1Interface
 	secrets coreclient.CoreV1Interface
 	leases  coordinationclient.CoordinationV1Interface
+	cursor  coordinationclient.CoordinationV1Interface
 }
 
 func newKubernetesClients(config *rest.Config) (kubernetesClients, error) {
@@ -40,10 +41,14 @@ func newKubernetesClients(config *rest.Config) (kubernetesClients, error) {
 	if err != nil {
 		return kubernetesClients{}, fmt.Errorf("failed to create the Lease client: %w", err)
 	}
+	cursor, err := coordinationclient.NewForConfigAndClient(&cfg, httpClient)
+	if err != nil {
+		return kubernetesClients{}, fmt.Errorf("failed to create the start cursor client: %w", err)
+	}
 	cfg.QPS = 20
 	jobs, err := batchclient.NewForConfigAndClient(&cfg, httpClient)
 	if err != nil {
 		return kubernetesClients{}, fmt.Errorf("failed to create the Job client: %w", err)
 	}
-	return kubernetesClients{jobs: jobs, watch: watchClient, secrets: secrets, leases: leases}, nil
+	return kubernetesClients{jobs: jobs, watch: watchClient, secrets: secrets, leases: leases, cursor: cursor}, nil
 }
