@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 )
 
 const (
@@ -142,6 +144,8 @@ type revocationPauseError struct {
 }
 
 func (e *revocationPauseError) Unwrap() error { return e.StatusError }
+
+func (*revocationPauseError) Is(target error) bool { return target == vcs.ErrReleaseDeferred }
 
 func (c *Client) revocationPaused(token string) error {
 	now := time.Now()

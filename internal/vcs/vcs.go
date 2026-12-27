@@ -11,6 +11,9 @@ import (
 // ErrNotAccessible means a repository can no longer be run, not a temporary API failure.
 var ErrNotAccessible = errors.New("repository is not accessible")
 
+// ErrReleaseDeferred means a credential release was paused without contacting its issuer.
+var ErrReleaseDeferred = errors.New("credential release deferred")
+
 // Repository is the metadata needed to select a repository for a run.
 type Repository struct {
 	FullName string

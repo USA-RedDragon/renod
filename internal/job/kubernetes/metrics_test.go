@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -131,6 +132,7 @@ func TestCredentialCleanupMetrics(t *testing.T) {
 		{name: "secret_delete", verb: deleteSecretVerb, err: io.ErrUnexpectedEOF, count: "1"},
 		{name: "release_budget_expired", err: context.DeadlineExceeded, count: "1"},
 		{name: "release_cancelled", err: context.Canceled, count: "0"},
+		{name: "release_paused", err: vcs.ErrReleaseDeferred, count: "0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

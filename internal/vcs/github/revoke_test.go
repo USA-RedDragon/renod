@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs/github"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -233,6 +234,9 @@ func TestTransientRevocationMetrics(t *testing.T) {
 		c.RetryRevocations(ctx)
 		requireCounter(t, reg, failuresMetric, nil, 2)
 		requireAPIRequests(t, reg, outcomeRateLimit, 1)
+		if err := c.Release(ctx, vcs.Credential{Value: "example-run-token"}); !errors.Is(err, vcs.ErrReleaseDeferred) {
+			t.Errorf("completed run release during pause: %v, want deferral", err)
+		}
 
 		status = http.StatusNoContent
 		time.Sleep(2 * time.Second)
