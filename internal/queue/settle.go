@@ -48,7 +48,7 @@ func (q *Queue) settle(ctx context.Context, name string) error {
 		}
 		patch["spec"] = map[string]any{"ttlSecondsAfterFinished": ttl}
 	}
-	if err := q.patch(ctx, name, patch); err != nil {
+	if _, err := q.patch(ctx, name, patch); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil
 		}

@@ -117,19 +117,21 @@ func (q *Queue) list(ctx context.Context, selector string) ([]batchv1.Job, error
 	return list.Items, nil
 }
 
-func (q *Queue) patch(ctx context.Context, name string, patch map[string]any) error {
+func (q *Queue) patch(ctx context.Context, name string, patch map[string]any) (*batchv1.Job, error) {
 	data, err := json.Marshal(patch)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if _, err := q.jobs.Patch(ctx, name, types.MergePatchType, data, metav1.PatchOptions{}); err != nil {
-		return fmt.Errorf("patch Job %s: %w", name, err)
+	updated, err := q.jobs.Patch(ctx, name, types.MergePatchType, data, metav1.PatchOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("patch Job %s: %w", name, err)
 	}
-	return nil
+	return updated, nil
 }
 
 func (q *Queue) annotate(ctx context.Context, job *batchv1.Job, key, value string) error {
-	return q.patch(ctx, job.Name, map[string]any{"metadata": map[string]any{"resourceVersion": job.ResourceVersion, "annotations": map[string]string{key: value}}})
+	_, err := q.patch(ctx, job.Name, map[string]any{"metadata": map[string]any{"resourceVersion": job.ResourceVersion, "annotations": map[string]string{key: value}}})
+	return err
 }
 
 func (q *Queue) lock(ctx context.Context) error {

@@ -48,10 +48,11 @@ func (q *Queue) start(ctx context.Context, job *batchv1.Job) error {
 	if ttl := job.Spec.TTLSecondsAfterFinished; ttl != nil {
 		patch["metadata"] = map[string]any{"annotations": map[string]string{annotationTTL: fmt.Sprint(*ttl)}}
 	}
-	if err := q.patch(ctx, job.Name, patch); err != nil {
+	updated, err := q.patch(ctx, job.Name, patch)
+	if err != nil {
 		return err
 	}
-	trigger := job.Annotations[annotationTrigger]
+	trigger := updated.Annotations[annotationTrigger]
 	q.metrics.RunsStarted.WithLabelValues(trigger).Inc()
 	slog.Info("Run started", "repository", repository, "job", job.Name, "trigger", trigger)
 	return nil
