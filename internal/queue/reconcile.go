@@ -18,6 +18,8 @@ import (
 
 const startBackoff = time.Minute
 
+var errStartUnknown = errors.New("job start could not be confirmed")
+
 func (q *Queue) start(ctx context.Context, job *batchv1.Job) error {
 	repository := job.Annotations[annotationRepository]
 	token, err := q.tokens.RepositoryToken(ctx, repository)
@@ -50,7 +52,14 @@ func (q *Queue) start(ctx context.Context, job *batchv1.Job) error {
 	}
 	updated, err := q.patch(ctx, job.Name, patch)
 	if err != nil {
-		return err
+		current, readErr := q.jobs.Get(ctx, job.Name, metav1.GetOptions{})
+		if readErr != nil {
+			return errors.Join(errStartUnknown, err, readErr)
+		}
+		if state, _ := jobState(current); state == stateQueued || current.UID != job.UID {
+			return err
+		}
+		updated = current
 	}
 	trigger := updated.Annotations[annotationTrigger]
 	q.metrics.RunsStarted.WithLabelValues(trigger).Inc()
@@ -148,6 +157,9 @@ func (q *Queue) Reconcile(ctx context.Context) error {
 			q.metrics.StartFailures.Inc()
 			q.retryAt[job.UID] = time.Now().Add(startBackoff)
 			errs = append(errs, err)
+			if errors.Is(err, errStartUnknown) {
+				break
+			}
 			continue
 		}
 		blocked[job.Labels[labelRepository]] = true
