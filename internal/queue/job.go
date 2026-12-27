@@ -38,7 +38,7 @@ const (
 
 	// An installation token expires after an hour, so a longer run would fail.
 	defaultDeadlineSeconds = 3600
-	defaultTTLSeconds      = 24 * 3600
+	defaultTTLSeconds      = 0
 
 	maxSlug    = 30
 	hashLength = 16

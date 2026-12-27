@@ -51,9 +51,9 @@ The server sets the name, `suspend` and these variables of the `renovate` contai
 - `RENOVATE_REPOSITORIES`
 - `RENOVATE_TOKEN`
 
-If the manifest leaves them out, `backoffLimit` is 0, `activeDeadlineSeconds` is 3600, `ttlSecondsAfterFinished` is 86400, `restartPolicy` is `Never` and the service account token is not mounted. GitHub tokens expire after an hour, so a longer deadline does not help.
+If the manifest leaves them out, `backoffLimit` is 0, `activeDeadlineSeconds` is 3600, `ttlSecondsAfterFinished` is 0, `restartPolicy` is `Never` and the service account token is not mounted. GitHub tokens expire after an hour, so a longer deadline does not help.
 
-If GitHub is unavailable, the server keeps the Secret and retries revocation once a minute until the token expires. A requested rerun can start in the meantime. The server enables `ttlSecondsAfterFinished` only after deleting the Secret and queueing any requested rerun. Kubernetes measures the TTL from the time the Job finished.
+If GitHub is unavailable, the server keeps the Secret and retries revocation once a minute until the token expires. A requested rerun can start in the meantime. The server enables `ttlSecondsAfterFinished` only after deleting the Secret and queueing any requested rerun. Kubernetes measures the TTL from the time the Job finished. The default of 0 keeps no finished Jobs, so collect the pod logs elsewhere, or set a number of seconds in the manifest to keep them longer.
 
 ## Permissions
 
