@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	readTimeout     = 30 * time.Second
-	shutdownTimeout = 10 * time.Second
+	readHeaderTimeout = 2 * time.Second
+	readTimeout       = 30 * time.Second
+	shutdownTimeout   = 10 * time.Second
 )
 
 // Server is the HTTP server.
@@ -49,7 +50,7 @@ func New(bind string, port uint16, webhook http.Handler, gatherer prometheus.Gat
 	s.http = &http.Server{
 		Addr:              net.JoinHostPort(host, strconv.Itoa(int(port))),
 		Handler:           mux,
-		ReadHeaderTimeout: readTimeout,
+		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 	}
 	return s
@@ -78,6 +79,8 @@ func (s *Server) Run(ctx context.Context) error {
 	stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
 	if err := s.http.Shutdown(stop); err != nil {
+		_ = s.http.Close()
+		<-failed
 		return fmt.Errorf("shut down: %w", err)
 	}
 	if err := <-failed; !errors.Is(err, http.ErrServerClosed) {
