@@ -150,6 +150,29 @@ func TestEvents(t *testing.T) {
 	}
 }
 
+func TestUnknownEventMetricsCardinality(t *testing.T) {
+	t.Parallel()
+	const body = `{"zen":"example"}`
+	m := metrics.New(prometheus.NewRegistry())
+	h := webhook.New(secret, filter.New(nil, true), nil, m)
+	for _, event := range []string{"example_event", "another_example_event"} {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/webhook", strings.NewReader(body))
+		r.Header.Set("X-GitHub-Event", event)
+		r.Header.Set("X-Hub-Signature-256", sign(secret, body))
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusNoContent {
+			t.Errorf("%s: status %d, want %d", event, w.Code, http.StatusNoContent)
+		}
+	}
+	if got := testutil.CollectAndCount(m.Deliveries); got != 1 {
+		t.Fatalf("got %d delivery series for unknown events, want 1", got)
+	}
+	if got := testutil.ToFloat64(m.Deliveries.WithLabelValues("other", "ignored")); got != 2 {
+		t.Errorf("got %v deliveries under other, want 2", got)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	t.Parallel()
 	if code, _, _ := deliver(t, "push", "{", sign(secret, "{"), nil); code != http.StatusBadRequest {

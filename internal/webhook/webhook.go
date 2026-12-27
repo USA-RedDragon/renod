@@ -24,6 +24,11 @@ const (
 	signaturePrefix = "sha256="
 	branchPrefix    = "renovate/"
 	botType         = "Bot"
+	eventPush       = "push"
+	eventIssues     = "issues"
+	eventPull       = "pull_request"
+	eventInstall    = "installation"
+	eventRepoAccess = "installation_repositories"
 
 	resultQueued  = "queued"
 	resultIgnored = "ignored"
@@ -93,31 +98,40 @@ func targets(event string, p *payload) []github.Repository {
 	repo := []github.Repository{p.Repository}
 	human := p.Sender.Type != botType
 	switch event {
-	case "push":
+	case eventPush:
 		if !p.Deleted && p.Repository.DefaultBranch != "" && p.Ref == "refs/heads/"+p.Repository.DefaultBranch {
 			return repo
 		}
-	case "issues":
+	case eventIssues:
 		if p.Action == "edited" && human && p.Changes.Body != nil && p.Issue.User.Type == botType {
 			return repo
 		}
-	case "pull_request":
+	case eventPull:
 		if !human || !strings.HasPrefix(p.PullRequest.Head.Ref, branchPrefix) {
 			return nil
 		}
 		if p.Action == "closed" || (p.Action == "edited" && p.Changes.Body != nil) {
 			return repo
 		}
-	case "installation":
+	case eventInstall:
 		if p.Action == "created" {
 			return p.Repositories
 		}
-	case "installation_repositories":
+	case eventRepoAccess:
 		if p.Action == "added" {
 			return p.RepositoriesAdded
 		}
 	}
 	return nil
+}
+
+func eventLabel(event string) string {
+	switch event {
+	case eventPush, eventIssues, eventPull, eventInstall, eventRepoAccess, "ping":
+		return event
+	default:
+		return "other"
+	}
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -138,7 +152,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	event := r.Header.Get("X-GitHub-Event")
+	event := eventLabel(r.Header.Get("X-GitHub-Event"))
 	count := func(result string) { h.metrics.Deliveries.WithLabelValues(event, result).Inc() }
 
 	var p payload
