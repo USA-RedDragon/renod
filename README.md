@@ -2,7 +2,7 @@
 
 [![coverage](https://raw.githubusercontent.com/USA-RedDragon/renovate-server/main/.github/badges/coverage.svg)](https://github.com/USA-RedDragon/renovate-server/actions)
 
-Runs the [Renovate](https://github.com/renovatebot/renovate) CLI in Kubernetes Jobs for the repositories of a GitHub App, on a timer and when GitHub sends a webhook.
+Runs the [Renovate](https://github.com/renovatebot/renovate) CLI in Kubernetes Jobs for GitHub Apps (default) or Gitea, on a timer and on signed webhooks.
 
 ## How it works
 
@@ -10,7 +10,7 @@ Each run is a Job made from a manifest you supply. A waiting run is a suspended 
 
 - A repository has at most one waiting Job and one running Job. A webhook or manual request that arrives during a run queues another run after it.
 - Webhook and manual runs start before scheduled ones. Otherwise the oldest starts first.
-- When a Job starts, it gets a GitHub token that can access only its own repository. When the Job finishes, the server revokes the token at GitHub and deletes its Kubernetes Secret.
+- On GitHub, each Job gets a token that can access only its own repository. When the Job finishes, the server revokes the token at GitHub and deletes its Kubernetes Secret.
 
 The leader watches for changes to managed Jobs, including runs queued by another replica or the `run` command. Each change wakes the queue. The leader reads the current Jobs from Kubernetes before deciding what to start or settle. Failed starts are retried after one minute. A check after five quiet minutes catches missed changes without repeatedly listing Jobs while the queue is idle.
 
@@ -24,7 +24,15 @@ On SIGTERM the pod fails readiness, keeps serving for five seconds while routes 
 
 A second Lease, `renovate-server-start`, records the one Job whose start may still be in flight. Before reusing its slot, the server checks whether that Job started or changes its resource version so that a delayed start cannot succeed. Leave both Leases in place while replicas are running.
 
-## Webhooks
+## Gitea
+
+Set `provider: gitea`, `gitea.endpoint` to the HTTPS instance root (for example `https://git.example.com/`, not `/api/v1`), and `repositories` to an explicit list of allowed names or globs such as `example-org/*`. The endpoint must match the published HTTPS clone URLs. Set `GITEA_TOKEN` and `GITEA_WEBHOOK_SECRET` from separate secrets. For a private CA, point `gitea.ca-file` at a PEM bundle. This affects only the server. Mount trust roots independently in the worker and configure Node (`NODE_EXTRA_CA_CERTS`) and Git (`GIT_SSL_CAINFO`) there.
+
+Use a dedicated non-admin account with write access only to the intended repositories. Grant `read:user`, `read:organization`, `write:repository` and `write:issue`. Enable issues for the dashboard. Each worker gets the **same token** and can access everything that account can access, not just the repository being processed. The allowlist limits scheduling, not token permissions. Separate mutually untrusted repositories into different accounts and deployments. The server deletes each Job’s token Secret but never revokes this token. Rotate by rolling out a new token for the same account, waiting for old Jobs to finish and revoking the old token at the forge.
+
+Configure a native JSON webhook at `POST /webhook` with the signing secret and select pushes, issues and pull requests. A changed default-branch push, a body edit to an issue opened by the bot, or a body edit or closure of a `renovate/` pull request queues a run. The bot’s own edits and closures are ignored by numeric sender ID; other bots count. The handler budgets four seconds for delivery. Failed deliveries are not automatically retried: keep the hourly sweep enabled to catch missed work and new grants. The server checks current write access, repository state and the allowlist before starting, including for manual requests.
+
+## GitHub webhooks
 
 Point the GitHub App at `POST /webhook` and set `github.webhook-secret` to its webhook secret. A delivery without a valid `X-Hub-Signature-256` gets a 401. These events queue a run:
 
@@ -111,12 +119,12 @@ This queues a run without acquiring the Lease, and the leader starts it. It read
 
 | Path | Use |
 | --- | --- |
-| `POST /webhook` | GitHub webhook deliveries |
+| `POST /webhook` | Signed webhook deliveries |
 | `GET /healthz` | Liveness |
-| `GET /readyz` | Readiness. Succeeds when this replica can list Jobs and is not draining |
+| `GET /readyz` | Readiness. Succeeds when this replica has bound the queue, can list Jobs and is not draining |
 | `GET /metrics` | Prometheus metrics |
 
-Only `/webhook` has to be reachable from GitHub.
+Only `/webhook` has to be reachable from the forge.
 
 ## Configuration
 
