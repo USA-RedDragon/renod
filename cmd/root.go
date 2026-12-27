@@ -43,7 +43,7 @@ var errNoNamespace = errors.New("kubernetes.namespace is required outside a pod"
 func NewCommand(version, commit string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "renovate-server",
-		Short:   "Run Renovate in Kubernetes Jobs for selected repositories",
+		Short:   "Run Renovate for selected repositories in Kubernetes, in containers or locally",
 		Version: fmt.Sprintf("%s - %s", version, commit),
 		Annotations: map[string]string{
 			"version": version,
@@ -55,7 +55,7 @@ func NewCommand(version, commit string) *cobra.Command {
 		SilenceUsage:      true,
 		DisableAutoGenTag: true,
 	}
-	cmd.AddCommand(newRunCommand())
+	cmd.AddCommand(newRunCommand(), newSupervisorCommand())
 	return cmd
 }
 
@@ -67,6 +67,9 @@ func loadConfig(cmd *cobra.Command) (*config.Config, error) {
 	cfg, err := c.Load()
 	if err != nil {
 		return nil, fmt.Errorf("failed to load config: %w", err)
+	}
+	if err := checkWorkerConfig(cfg.Jobs.WorkerConfig, c.Report().File().Path); err != nil {
+		return nil, err
 	}
 	setupLogger(cfg.LogLevel)
 	return cfg, nil
@@ -106,6 +109,9 @@ type jobQueue struct {
 }
 
 func newQueue(ctx context.Context, cfg *config.Config, p *provider, m *metrics.Metrics) (*jobQueue, error) {
+	if cfg.Jobs.Runner == config.RunnerLocal || cfg.Jobs.Runner == config.RunnerDocker {
+		return newHostQueue(ctx, cfg, p, m)
+	}
 	template, err := kubernetes.LoadTemplate(cfg.Jobs.Template, p.platform)
 	if err != nil {
 		return nil, err

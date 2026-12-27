@@ -30,6 +30,15 @@ func dependsOn(p packageInfo, path string) bool {
 
 func forbidden(p packageInfo, dep string) bool {
 	path := p.ImportPath
+	dep, _, _ = strings.Cut(dep, " [")
+	const host = job + "/host"
+	const local = job + "/local"
+	if dep == job+"/runnertest" && p.ForTest != "" && (path == local || path == kube) {
+		return false
+	}
+	if dep == host && (path == host+"/runner" || path == local) || dep == host+"/runner" && path == local {
+		return false
+	}
 	if path == dep {
 		return false
 	}
@@ -88,7 +97,7 @@ func TestPackageBoundaries(t *testing.T) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(out))
 	const provider = vcs + "/github"
-	controls := []string{provider, kube, kube + "/leader"}
+	controls := []string{provider, kube, kube + "/leader", job + "/host", job + "/host/runner", job + "/local"}
 	var direct, transitive bool
 	for dec.More() {
 		var p packageInfo
