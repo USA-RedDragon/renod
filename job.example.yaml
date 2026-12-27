@@ -8,6 +8,7 @@ spec:
       labels:
         app.kubernetes.io/name: renovate
     spec:
+      enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 12021
