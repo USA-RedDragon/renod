@@ -12,7 +12,10 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 )
 
-const startBackoff = time.Minute
+const (
+	startBackoff = time.Minute
+	arrivalBatch = time.Second
+)
 
 func (q *Controller) start(ctx context.Context, run Run) error {
 	credential, err := q.credentials.Acquire(ctx, run.Repository)
@@ -70,19 +73,24 @@ func (q *Controller) settle(ctx context.Context, name string, deadline time.Time
 // Reconcile settles finished runs and starts waiting ones up to the
 // concurrency limit. It must not run concurrently with itself.
 func (q *Controller) Reconcile(ctx context.Context) error {
+	_, err := q.reconcile(ctx)
+	return err
+}
+
+func (q *Controller) reconcile(ctx context.Context) (bool, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return false, err
 	}
 	runs, err := q.runner.List(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var errs []error
 	settled := false
 	deadline := time.Now().Add(CleanupBudget)
 	for i := range runs {
 		if err := ctx.Err(); err != nil {
-			return err
+			return false, err
 		}
 		if runs[i].State == queue.Finished && !runs[i].Settled && !time.Now().Before(q.retryAt[runs[i].ID]) {
 			errs = append(errs, q.settle(ctx, runs[i].Name, deadline))
@@ -91,14 +99,15 @@ func (q *Controller) Reconcile(ctx context.Context) error {
 	}
 	if settled {
 		if runs, err = q.runner.List(ctx); err != nil {
-			return errors.Join(append(errs, err)...)
+			return false, errors.Join(append(errs, err)...)
 		}
 	}
 
-	return errors.Join(append(errs, q.dispatch(ctx, runs))...)
+	full, err := q.dispatch(ctx, runs)
+	return full, errors.Join(append(errs, err)...)
 }
 
-func (q *Controller) dispatch(ctx context.Context, runs []Run) error {
+func (q *Controller) dispatch(ctx context.Context, runs []Run) (bool, error) {
 	values := make([]queue.Entry, len(runs))
 	waiting := map[string]bool{}
 	for i, e := range runs {
@@ -116,7 +125,7 @@ func (q *Controller) dispatch(ctx context.Context, runs []Run) error {
 	plan := queue.NewPlan(values, q.concurrency)
 	for i, ok := plan.Next(); ok; i, ok = plan.Next() {
 		if err := ctx.Err(); err != nil {
-			return err
+			return false, err
 		}
 		run := runs[i]
 		if time.Now().Before(q.retryAt[run.ID]) {
@@ -140,18 +149,48 @@ func (q *Controller) dispatch(ctx context.Context, runs []Run) error {
 	}
 	q.metrics.Queued.Set(float64(plan.Waiting()))
 	q.metrics.Running.Set(float64(plan.Running()))
-	return errors.Join(append(errs, ctx.Err())...)
+	return plan.Running() >= q.concurrency, errors.Join(append(errs, ctx.Err())...)
+}
+
+func (q *Controller) wait(ctx context.Context, full bool, delay time.Duration) {
+	deadline := time.Now().Add(delay)
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-q.wake:
+		return
+	case <-timer.C:
+		return
+	case <-q.arrivals:
+		if !full {
+			return
+		}
+	}
+
+	timer.Reset(min(arrivalBatch, time.Until(deadline)))
+	select {
+	case <-ctx.Done():
+	case <-q.wake:
+	case <-timer.C:
+	}
 }
 
 // Run watches managed runs for one leader term and reports each pass to done.
 func (q *Controller) Run(ctx context.Context, done func(error)) {
 	var workers sync.WaitGroup
-	workers.Go(func() { q.runner.Watch(ctx, func(Change) { q.signal() }) })
+	workers.Go(func() { q.runner.Watch(ctx, q.signal) })
 	defer workers.Wait()
 
-	for {
+	for ctx.Err() == nil {
+		// A fresh snapshot includes changes reported before it is read.
+		select {
+		case <-q.arrivals:
+		default:
+		}
 		started := time.Now()
-		err := q.Reconcile(ctx)
+		full, err := q.reconcile(ctx)
 		if ctx.Err() != nil {
 			return
 		}
@@ -165,11 +204,6 @@ func (q *Controller) Run(ctx context.Context, done func(error)) {
 				delay = min(delay, time.Until(at))
 			}
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(delay):
-		case <-q.wake:
-		}
+		q.wait(ctx, full, delay)
 	}
 }

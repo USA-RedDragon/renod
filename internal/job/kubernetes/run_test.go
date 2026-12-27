@@ -3,12 +3,15 @@ package kubernetes_test
 import (
 	"context"
 	"errors"
+	"strconv"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/job"
 	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
+	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
@@ -37,6 +40,78 @@ func TestRetryWithoutJobEvent(t *testing.T) {
 		synctest.Wait()
 		if e.running(repo) != 1 {
 			t.Fatal("failed start not retried at the one-minute deadline")
+		}
+	})
+}
+
+func TestBusyArrivalsBatchFromFirstArrival(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, 1)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var passes atomic.Int32
+		go e.queue.Run(ctx, func(error) { passes.Add(1) })
+		synctest.Wait()
+		e.manual("example-org/active", nil)
+		synctest.Wait()
+		initial := passes.Load()
+		for i := range 5 {
+			repository := "example-org/batched-" + strconv.Itoa(i)
+			if i%2 == 0 {
+				e.manual(repository, nil)
+			} else {
+				if _, err := e.queue.Enqueue(ctx, repository, queue.TriggerSchedule); err != nil {
+					t.Fatal(err)
+				}
+			}
+			synctest.Wait()
+			if passes.Load() != initial {
+				t.Fatalf("arrival %d with all slots occupied triggered a pass before the batch deadline", i)
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		synctest.Wait()
+		if passes.Load() != initial+1 {
+			t.Fatalf("got %d passes at batch deadline, want 1", passes.Load()-initial)
+		}
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if passes.Load() != initial+1 {
+			t.Fatalf("batched arrivals triggered %d extra passes", passes.Load()-initial-1)
+		}
+	})
+}
+
+func TestSuspendedJobStatusDoesNotWake(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, 1)
+		e.manual("example-org/active", nil)
+		const waiting = "example-org/waiting"
+		e.enqueue(waiting, queue.TriggerSchedule, queue.Queued)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var passes atomic.Int32
+		go e.queue.Run(ctx, func(error) { passes.Add(1) })
+		synctest.Wait()
+		initial := passes.Load()
+		jobs := e.client.BatchV1().Jobs(namespace)
+		j := e.jobs(waiting)[0]
+		j.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobSuspended, Status: "True"}}
+		if _, err := jobs.UpdateStatus(ctx, &j, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if passes.Load() != initial {
+			t.Fatalf("suspended Job status triggered %d extra passes", passes.Load()-initial)
+		}
+		if _, err := e.runner.Enqueue(ctx, waiting, queue.TriggerWebhook, nil); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if passes.Load() != initial+1 {
+			t.Fatal("external promotion did not wake the controller immediately")
 		}
 	})
 }

@@ -23,6 +23,7 @@ type Controller struct {
 	concurrency int
 	metrics     *metrics.Metrics
 	wake        chan struct{}
+	arrivals    chan struct{}
 	mu          chan struct{}
 	retryAt     map[string]time.Time
 }
@@ -30,12 +31,16 @@ type Controller struct {
 // New returns a controller. Enqueue alone needs no credentials.
 func New(runner Runner, credentials vcs.Credentials, concurrency int, m *metrics.Metrics) *Controller {
 	return &Controller{runner: runner, credentials: credentials, concurrency: concurrency, metrics: m,
-		wake: make(chan struct{}, 1), mu: make(chan struct{}, 1), retryAt: map[string]time.Time{}}
+		wake: make(chan struct{}, 1), arrivals: make(chan struct{}, 1), mu: make(chan struct{}, 1), retryAt: map[string]time.Time{}}
 }
 
-func (q *Controller) signal() {
+func (q *Controller) signal(change Change) {
+	wake := q.wake
+	if change == Arrival {
+		wake = q.arrivals
+	}
 	select {
-	case q.wake <- struct{}{}:
+	case wake <- struct{}{}:
 	default:
 	}
 }
@@ -73,6 +78,10 @@ func (q *Controller) Enqueue(ctx context.Context, repository string, trigger que
 		return "", err
 	}
 	slog.Debug("Run requested", "repository", repository, "trigger", trigger, "outcome", outcome)
-	q.signal()
+	if outcome == queue.Queued {
+		q.signal(Arrival)
+	} else {
+		q.signal(Immediate)
+	}
 	return outcome, nil
 }
