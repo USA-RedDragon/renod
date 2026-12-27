@@ -9,4 +9,5 @@ import (
 func TestRunnerContract(t *testing.T) {
 	t.Parallel()
 	runnertest.Run(t, newFixture)
+	runnertest.Handoff(t, newFixture)
 }
