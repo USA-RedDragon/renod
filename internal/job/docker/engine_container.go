@@ -28,19 +28,19 @@ type ContainerConfig struct {
 type Healthcheck struct{ Test []string }
 
 type HostConfig struct {
-	Binds, CapDrop, CapAdd, SecurityOpt    []string
-	ReadonlyRootfs, Privileged, AutoRemove bool
-	NetworkMode, PidMode, IpcMode, UTSMode string
-	RestartPolicy                          RestartPolicy
-	LogConfig                              LogConfig
-	Memory                                 int64
-	CPUPeriod                              int64 `json:"CpuPeriod,omitempty"`
-	CPUQuota                               int64 `json:"CpuQuota,omitempty"`
-	PidsLimit                              int64 `json:",omitempty"`
-	Tmpfs                                  map[string]string
-	Devices                                []json.RawMessage          `json:",omitempty"`
-	PortBindings                           map[string]json.RawMessage `json:",omitempty"`
-	Mounts                                 []Mount                    `json:",omitempty"`
+	Binds, CapDrop, CapAdd, SecurityOpt          []string
+	ReadonlyRootfs, Privileged, AutoRemove, Init bool
+	NetworkMode, PidMode, IpcMode, UTSMode       string
+	RestartPolicy                                RestartPolicy
+	LogConfig                                    LogConfig
+	Memory                                       int64
+	CPUPeriod                                    int64 `json:"CpuPeriod,omitempty"`
+	CPUQuota                                     int64 `json:"CpuQuota,omitempty"`
+	PidsLimit                                    int64 `json:",omitempty"`
+	Tmpfs                                        map[string]string
+	Devices                                      []json.RawMessage          `json:",omitempty"`
+	PortBindings                                 map[string]json.RawMessage `json:",omitempty"`
+	Mounts                                       []Mount                    `json:",omitempty"`
 }
 
 type LogConfig struct {

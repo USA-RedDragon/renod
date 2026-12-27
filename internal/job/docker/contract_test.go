@@ -78,9 +78,9 @@ func newFixture(t *testing.T, opts runnertest.Options) *fixture {
 	return f
 }
 
-func (f *fixture) open(issuer runnertest.Issuer) *docker.Runner {
+func (f *fixture) open(ctx context.Context, issuer runnertest.Issuer) *docker.Runner {
 	f.t.Helper()
-	store, err := host.Open(f.t.Context(), f.dir, config.RunnerDocker)
+	store, err := host.Open(ctx, f.dir, config.RunnerDocker)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -90,8 +90,8 @@ func (f *fixture) open(issuer runnertest.Issuer) *docker.Runner {
 	}
 	return r
 }
-func (f *fixture) Open(issuer runnertest.Issuer) job.Runner { return f.open(issuer) }
-func (f *fixture) Check(ctx context.Context) error          { return f.open(nil).Check(ctx) }
+func (f *fixture) Open(issuer runnertest.Issuer) job.Runner { return f.open(f.t.Context(), issuer) }
+func (f *fixture) Check(ctx context.Context) error          { return f.open(ctx, nil).Check(ctx) }
 func (f *fixture) Restart()                                 {}
 func (f *fixture) HoldStart(entered chan<- struct{}, resume <-chan struct{}) {
 	f.mu.Lock()
@@ -99,7 +99,11 @@ func (f *fixture) HoldStart(entered chan<- struct{}, resume <-chan struct{}) {
 	f.hold = func() { close(entered); <-resume }
 }
 
-const runLabel = "renovate-server.run"
+const (
+	runLabel    = "renovate-server.run"
+	startAction = "start"
+	killAction  = "kill"
+)
 
 func (f *fixture) Finish(id string, result runnertest.Result) {
 	f.mu.Lock()
@@ -158,18 +162,22 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	out := json.NewEncoder(w)
+	out := func(v any) {
+		if err := json.NewEncoder(w).Encode(v); err != nil {
+			f.t.Error(err)
+		}
+	}
 	switch path {
 	case "/version":
-		_ = out.Encode(map[string]string{"ApiVersion": "1.40"})
+		out(map[string]string{"ApiVersion": "1.40"})
 	case "/_ping":
 		_, _ = w.Write([]byte("OK"))
 	case "/info":
-		_ = out.Encode(map[string]string{"ID": f.engine})
+		out(map[string]string{"ID": f.engine})
 	case "/images/" + f.cfg.Image + "/json":
-		_ = out.Encode(map[string]any{"Id": f.cfg.Image, "Os": "linux", "Architecture": runtime.GOARCH, "Config": docker.ContainerConfig{}})
+		out(map[string]any{"Id": f.cfg.Image, "Os": "linux", "Architecture": runtime.GOARCH, "Config": docker.ContainerConfig{}})
 	case "/networks/" + f.cfg.Network:
-		_ = out.Encode(map[string]string{"Name": f.cfg.Network, "Driver": "bridge", "Id": strings.Repeat("1", 64)})
+		out(map[string]string{"Name": f.cfg.Network, "Driver": "bridge", "Id": strings.Repeat("1", 64)})
 	case "/containers/json":
 		items := []map[string]any{}
 		for _, c := range f.created {
@@ -177,7 +185,7 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				items = append(items, map[string]any{"Id": c.ID, "Labels": c.Config.Labels, "Names": []string{c.Name}})
 			}
 		}
-		_ = out.Encode(items)
+		out(items)
 	case "/containers/create":
 		var req docker.CreateRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -193,7 +201,7 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.created = append(f.created, c)
 		w.WriteHeader(http.StatusCreated)
-		_ = out.Encode(map[string]string{"Id": c.ID})
+		out(map[string]string{"Id": c.ID})
 	default:
 		f.container(w, r, path)
 	}
@@ -206,12 +214,14 @@ func (f *fixture) container(w http.ResponseWriter, r *http.Request, path string)
 			continue
 		}
 		if action == "json" {
-			_ = json.NewEncoder(w).Encode(c)
+			if err := json.NewEncoder(w).Encode(c); err != nil {
+				f.t.Error(err)
+			}
 			return
 		}
 		f.calls = append(f.calls, action)
 		switch action {
-		case "start":
+		case startAction:
 			if c.State.Status != "created" {
 				f.t.Error("restarted container")
 			}
@@ -226,8 +236,8 @@ func (f *fixture) container(w http.ResponseWriter, r *http.Request, path string)
 				w.WriteHeader(http.StatusBadGateway)
 				return
 			}
-		case "stop", "kill":
-			if action == "kill" || !f.ignoreStop {
+		case "stop", killAction:
+			if action == killAction || !f.ignoreStop {
 				c.State = docker.ContainerState{Status: "exited", ExitCode: 137, FinishedAt: time.Now()}
 			}
 		case "":

@@ -82,5 +82,3 @@ func (q *Runner) checkEngine(ctx context.Context) error {
 		return nil
 	})
 }
-
-func (q *Runner) launch(context.Context, runner.Ticket, *os.File) error { return errors.ErrUnsupported }

@@ -22,7 +22,7 @@ import (
 func (f *fixture) start() (*runnertest.Recorder, job.Run) {
 	f.t.Helper()
 	i := new(runnertest.Recorder)
-	r := f.open(i)
+	r := f.open(f.t.Context(), i)
 	if _, err := r.Enqueue(f.t.Context(), "example-org/app", queue.TriggerManual, nil); err != nil {
 		f.t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func (f *fixture) start() (*runnertest.Recorder, job.Run) {
 }
 func (f *fixture) reconcile(i *runnertest.Recorder) {
 	f.t.Helper()
-	controller := job.New(f.open(i), i, 1, metrics.New(prometheus.NewRegistry()))
+	controller := job.New(f.open(f.t.Context(), i), i, 1, metrics.New(prometheus.NewRegistry()))
 	if err := controller.Reconcile(f.t.Context()); err != nil {
 		f.t.Fatal(err)
 	}
@@ -66,17 +66,17 @@ func TestAdopt(t *testing.T) {
 	if err := f.Check(t.Context()); err == nil {
 		t.Fatal("ready without daemon")
 	}
-	if _, err := f.open(i).List(t.Context()); err == nil {
+	if _, err := f.open(f.t.Context(), i).List(t.Context()); err == nil {
 		t.Fatal("accepted lost daemon")
 	}
 	f.offline = false
 	f.engine = "different-engine"
-	if _, err := f.open(i).List(t.Context()); err == nil {
+	if _, err := f.open(f.t.Context(), i).List(t.Context()); err == nil {
 		t.Fatal("accepted replacement daemon")
 	}
 	f.engine = "engine-one"
 	f.reconcile(i)
-	if len(i.Calls().Released) != 0 || !slices.Equal(f.calls, []string{"start"}) {
+	if len(i.Calls().Released) != 0 || !slices.Equal(f.calls, []string{startAction}) {
 		t.Fatal("restarted or revoked active worker")
 	}
 	f.Finish(active.ID, runnertest.Success)
@@ -95,7 +95,7 @@ func TestRemoved(t *testing.T) {
 	i, _ := f.start()
 	f.created[0] = nil
 	f.reconcile(i)
-	runs, err := f.open(i).List(t.Context())
+	runs, err := f.open(f.t.Context(), i).List(t.Context())
 	if err != nil || len(runs) != 1 || !runs[0].Settled || !runs[0].Failed || len(i.Calls().Released) != 1 || len(f.created) != 1 {
 		t.Fatalf("did not settle lost container: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestDeadline(t *testing.T) {
 	f.ignoreStop = true
 	i, _ := f.start()
 	f.reconcile(i)
-	if !slices.Equal(f.calls, []string{"start", "stop", "kill", ""}) || f.created[0] != nil || len(i.Calls().Released) != 1 {
+	if !slices.Equal(f.calls, []string{startAction, "stop", killAction, ""}) || f.created[0] != nil || len(i.Calls().Released) != 1 {
 		t.Fatalf("deadline escalation and immediate cleanup: %q", f.calls)
 	}
 }
@@ -118,7 +118,7 @@ func TestGC(t *testing.T) {
 	i, active := f.start()
 	f.Finish(active.ID, runnertest.Failure)
 	f.failDelete = true
-	r := f.open(i)
+	r := f.open(f.t.Context(), i)
 	_ = job.New(r, i, 1, metrics.New(prometheus.NewRegistry())).Reconcile(t.Context())
 	if len(i.Calls().Released) != 1 || f.created[0] == nil {
 		t.Fatal("failed deletion changed release")
@@ -135,7 +135,7 @@ func TestForeign(t *testing.T) {
 	f := newFixture(t, runnertest.Options{Deadline: time.Minute, Concurrency: 1})
 	i, _ := f.start()
 	f.created[0].Config.Labels[runLabel] = "foreign"
-	if _, err := f.open(i).List(t.Context()); err == nil || len(i.Calls().Released) != 0 || len(f.calls) != 1 {
+	if _, err := f.open(f.t.Context(), i).List(t.Context()); err == nil || len(i.Calls().Released) != 0 || len(f.calls) != 1 {
 		t.Fatal("accepted foreign ownership")
 	}
 }
