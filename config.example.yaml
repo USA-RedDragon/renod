@@ -7,8 +7,18 @@ http:
   bind: "[::]"
   # Port to listen on (1-65535)
   port: 8080
-# Version control provider: github or gitea
+# Version control provider: github, gitea or forgejo
 provider: "github"
+# Forgejo bot account
+forgejo:
+  # HTTPS instance root, including any subpath, without /api/v1 (required when selected)
+  # endpoint: ""
+  # Dedicated bot access token (required when selected)
+  # token: "(secret)"
+  # Native JSON webhook signing secret (required when selected)
+  # webhook-secret: "(secret)"
+  # Optional path to a PEM CA bundle for the server's API requests
+  # ca-file: ""
 # Gitea bot account
 gitea:
   # HTTPS instance root, including any subpath, without /api/v1 (required when selected)

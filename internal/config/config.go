@@ -18,20 +18,22 @@ import (
 type LogLevel string
 
 const (
-	ProviderGitea           = "gitea"
-	ProviderGitHub          = "github"
-	appIDPath               = "github.app-id"
-	LogLevelDebug  LogLevel = "debug"
-	LogLevelInfo   LogLevel = "info"
-	LogLevelWarn   LogLevel = "warn"
-	LogLevelError  LogLevel = "error"
+	ProviderForgejo          = "forgejo"
+	ProviderGitea            = "gitea"
+	ProviderGitHub           = "github"
+	appIDPath                = "github.app-id"
+	LogLevelDebug   LogLevel = "debug"
+	LogLevelInfo    LogLevel = "info"
+	LogLevelWarn    LogLevel = "warn"
+	LogLevelError   LogLevel = "error"
 )
 
 // Config is the configuration of renovate-server.
 type Config struct {
 	LogLevel     LogLevel   `name:"log-level" description:"Logging level for the application. One of debug, info, warn, or error" default:"info"`
 	HTTP         HTTP       `name:"http" description:"HTTP server configuration"`
-	Provider     string     `name:"provider" default:"github" description:"Version control provider: github or gitea"`
+	Provider     string     `name:"provider" default:"github" description:"Version control provider: github, gitea or forgejo"`
+	Forgejo      Forge      `name:"forgejo" description:"Forgejo bot account"`
 	Gitea        Forge      `name:"gitea" description:"Gitea bot account"`
 	GitHub       GitHub     `name:"github" description:"GitHub App configuration"`
 	Repositories []string   `name:"repositories" description:"At least one repository glob, such as example-org/*. Matching ignores case" required:"true"`
@@ -118,6 +120,8 @@ func (c Config) Validate() error {
 
 func (c Config) validateProvider() error {
 	switch c.Provider {
+	case ProviderForgejo:
+		return c.Forgejo.validate(c.Provider)
 	case ProviderGitea:
 		return c.Gitea.validate(c.Provider)
 	case ProviderGitHub:

@@ -7,7 +7,7 @@ import (
 
 func TestForgeConfiguration(t *testing.T) {
 	t.Parallel()
-	for _, provider := range []string{"gitea"} {
+	for _, provider := range []string{"gitea", "forgejo"} {
 		t.Run(provider, func(t *testing.T) {
 			t.Parallel()
 			prefix := strings.ToUpper(provider) + "_"

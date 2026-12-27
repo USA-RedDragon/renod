@@ -60,6 +60,7 @@ type configShadow struct {
 	LogLevel     *string           `json:"log-level"    toml:"log-level"    yaml:"log-level"`
 	HTTP         *hTTPShadow       `json:"http"         toml:"http"         yaml:"http"`
 	Provider     *string           `json:"provider"     toml:"provider"     yaml:"provider"`
+	Forgejo      *forgeShadow      `json:"forgejo"      toml:"forgejo"      yaml:"forgejo"`
 	Gitea        *forgeShadow      `json:"gitea"        toml:"gitea"        yaml:"gitea"`
 	GitHub       *gitHubShadow     `json:"github"       toml:"github"       yaml:"github"`
 	Repositories *[]string         `json:"repositories" toml:"repositories" yaml:"repositories"`
@@ -134,6 +135,24 @@ func (s *configShadow) applyTo(cfg *Config, _ string, set configulator.SetOrigin
 	if s.Provider != nil {
 		cfg.Provider = *s.Provider
 		set("provider", configulator.LayerFile, file)
+	}
+	if s.Forgejo != nil {
+		if s.Forgejo.Endpoint != nil {
+			cfg.Forgejo.Endpoint = *s.Forgejo.Endpoint
+			set("forgejo.endpoint", configulator.LayerFile, file)
+		}
+		if s.Forgejo.Token != nil {
+			cfg.Forgejo.Token = *s.Forgejo.Token
+			set("forgejo.token", configulator.LayerFile, file)
+		}
+		if s.Forgejo.WebhookSecret != nil {
+			cfg.Forgejo.WebhookSecret = *s.Forgejo.WebhookSecret
+			set("forgejo.webhook-secret", configulator.LayerFile, file)
+		}
+		if s.Forgejo.CAFile != nil {
+			cfg.Forgejo.CAFile = *s.Forgejo.CAFile
+			set("forgejo.ca-file", configulator.LayerFile, file)
+		}
 	}
 	if s.Gitea != nil {
 		if s.Gitea.Endpoint != nil {
@@ -248,6 +267,22 @@ func configApplyEnv(cfg *Config, ec configulator.EnvContext, set configulator.Se
 	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "provider"); ok {
 		cfg.Provider = v
 		set("provider", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "forgejo", "endpoint"); ok {
+		cfg.Forgejo.Endpoint = v
+		set("forgejo.endpoint", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "forgejo", "token"); ok {
+		cfg.Forgejo.Token = v
+		set("forgejo.token", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "forgejo", "webhook-secret"); ok {
+		cfg.Forgejo.WebhookSecret = v
+		set("forgejo.webhook-secret", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "forgejo", "ca-file"); ok {
+		cfg.Forgejo.CAFile = v
+		set("forgejo.ca-file", configulator.LayerEnv, n)
 	}
 	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "gitea", "endpoint"); ok {
 		cfg.Gitea.Endpoint = v
@@ -389,6 +424,10 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 		"http" + o.Separator + "bind",
 		"http" + o.Separator + "port",
 		"provider",
+		"forgejo" + o.Separator + "endpoint",
+		"forgejo" + o.Separator + "token",
+		"forgejo" + o.Separator + "webhook-secret",
+		"forgejo" + o.Separator + "ca-file",
 		"gitea" + o.Separator + "endpoint",
 		"gitea" + o.Separator + "token",
 		"gitea" + o.Separator + "webhook-secret",
@@ -424,24 +463,28 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 	fs.String(names[0], "info", "Logging level for the application. One of debug, info, warn, or error")
 	fs.String(names[1], "[::]", "Address to listen on. The default, [::], listens on all interfaces")
 	fs.Uint16(names[2], 8080, "Port to listen on (1-65535)")
-	fs.String(names[3], "github", "Version control provider: github or gitea")
+	fs.String(names[3], "github", "Version control provider: github, gitea or forgejo")
 	fs.String(names[4], "", "HTTPS instance root, including any subpath, without /api/v1 (required when selected)")
 	fs.String(names[5], "", "Dedicated bot access token (required when selected)")
 	fs.String(names[6], "", "Native JSON webhook signing secret (required when selected)")
 	fs.String(names[7], "", "Optional path to a PEM CA bundle for the server's API requests")
-	fs.String(names[8], "https://api.github.com", "Absolute HTTP(S) GitHub REST API URL without credentials, query or fragment")
-	fs.Int64(names[9], 0, "GitHub App ID (required for github)")
-	fs.String(names[10], "", "GitHub App private key in PEM form (required for github)")
-	fs.String(names[11], "", "Secret that GitHub signs webhook deliveries with (required for github)")
-	fs.Bool(names[12], false, "Ignore issue and pull request webhook events sent by other bots")
-	fs.StringSlice(names[13], nil, "At least one repository glob, such as example-org/*. Matching ignores case")
-	fs.Bool(names[14], true, "Run on repositories that are forks")
-	fs.Bool(names[15], true, "Queue every repository at startup and then once per interval")
-	fs.Duration(names[16], time.Duration(int64(3600000000000)), "Time between sweeps")
-	fs.String(names[17], "job.yaml", "Path of the Kubernetes Job manifest that each run is made from")
-	fs.Var(impl.NewInt(2), names[18], "Number of Renovate Jobs that run at the same time")
-	fs.String(names[19], "", "Namespace of the Jobs. Defaults to the namespace of the pod")
-	fs.String(names[20], "", "Path of a kubeconfig file. Defaults to the service account of the pod")
+	fs.String(names[8], "", "HTTPS instance root, including any subpath, without /api/v1 (required when selected)")
+	fs.String(names[9], "", "Dedicated bot access token (required when selected)")
+	fs.String(names[10], "", "Native JSON webhook signing secret (required when selected)")
+	fs.String(names[11], "", "Optional path to a PEM CA bundle for the server's API requests")
+	fs.String(names[12], "https://api.github.com", "Absolute HTTP(S) GitHub REST API URL without credentials, query or fragment")
+	fs.Int64(names[13], 0, "GitHub App ID (required for github)")
+	fs.String(names[14], "", "GitHub App private key in PEM form (required for github)")
+	fs.String(names[15], "", "Secret that GitHub signs webhook deliveries with (required for github)")
+	fs.Bool(names[16], false, "Ignore issue and pull request webhook events sent by other bots")
+	fs.StringSlice(names[17], nil, "At least one repository glob, such as example-org/*. Matching ignores case")
+	fs.Bool(names[18], true, "Run on repositories that are forks")
+	fs.Bool(names[19], true, "Queue every repository at startup and then once per interval")
+	fs.Duration(names[20], time.Duration(int64(3600000000000)), "Time between sweeps")
+	fs.String(names[21], "job.yaml", "Path of the Kubernetes Job manifest that each run is made from")
+	fs.Var(impl.NewInt(2), names[22], "Number of Renovate Jobs that run at the same time")
+	fs.String(names[23], "", "Namespace of the Jobs. Defaults to the namespace of the pod")
+	fs.String(names[24], "", "Path of a kubeconfig file. Defaults to the service account of the pod")
 	return nil
 }
 
@@ -493,6 +536,54 @@ func configApplyPFlags(cfg *Config, fs *pflag.FlagSet, o *cpflag.Options, _ stri
 		}
 		cfg.Provider = v
 		set("provider", configulator.LayerCLI, "--"+n)
+	}
+	if n := "forgejo" + o.Separator + "endpoint"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "forgejo.endpoint",
+				Source: "--" + n,
+			}
+		}
+		cfg.Forgejo.Endpoint = v
+		set("forgejo.endpoint", configulator.LayerCLI, "--"+n)
+	}
+	if n := "forgejo" + o.Separator + "token"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "forgejo.token",
+				Source: "--" + n,
+			}
+		}
+		cfg.Forgejo.Token = v
+		set("forgejo.token", configulator.LayerCLI, "--"+n)
+	}
+	if n := "forgejo" + o.Separator + "webhook-secret"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "forgejo.webhook-secret",
+				Source: "--" + n,
+			}
+		}
+		cfg.Forgejo.WebhookSecret = v
+		set("forgejo.webhook-secret", configulator.LayerCLI, "--"+n)
+	}
+	if n := "forgejo" + o.Separator + "ca-file"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "forgejo.ca-file",
+				Source: "--" + n,
+			}
+		}
+		cfg.Forgejo.CAFile = v
+		set("forgejo.ca-file", configulator.LayerCLI, "--"+n)
 	}
 	if n := "gitea" + o.Separator + "endpoint"; fs.Changed(n) {
 		v, err := fs.GetString(n)
@@ -762,6 +853,25 @@ func (s *configShadow) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 				s.Provider = &str
 			default:
 				return configJSONError("provider", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		case "forgejo":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginObject {
+					return configJSONError("forgejo", open, fmt.Errorf("expected an object, got %v", open.Kind()))
+				}
+				var sub forgeShadow
+				if err := sub.decodeJSON(dec, "forgejo"); err != nil {
+					return err
+				}
+				s.Forgejo = &sub
 			}
 		case "gitea":
 			if dec.PeekKind() == jsontext.KindNull {
@@ -1347,6 +1457,10 @@ func (c Config) PrintConfig() string {
 	fmt.Fprintf(&b, "http.bind = %v\n", c.HTTP.Bind)
 	fmt.Fprintf(&b, "http.port = %v\n", c.HTTP.Port)
 	fmt.Fprintf(&b, "provider = %v\n", c.Provider)
+	fmt.Fprintf(&b, "forgejo.endpoint = %v\n", c.Forgejo.Endpoint)
+	b.WriteString("forgejo.token = (redacted)\n")
+	b.WriteString("forgejo.webhook-secret = (redacted)\n")
+	fmt.Fprintf(&b, "forgejo.ca-file = %v\n", c.Forgejo.CAFile)
 	fmt.Fprintf(&b, "gitea.endpoint = %v\n", c.Gitea.Endpoint)
 	b.WriteString("gitea.token = (redacted)\n")
 	b.WriteString("gitea.webhook-secret = (redacted)\n")
