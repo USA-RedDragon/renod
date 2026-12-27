@@ -16,5 +16,6 @@ internal/queue/token.go	41	37
 internal/queue/watch.go	26	24
 internal/server/server.go	42	40
 internal/sweep/sweep.go	26	25
-internal/webhook/webhook.go	132	121
+internal/webhook/body.go	102	94
+internal/webhook/webhook.go	101	94
 main.go	17	0
