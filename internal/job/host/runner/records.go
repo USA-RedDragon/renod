@@ -37,7 +37,7 @@ type Ticket struct{ Name, Attempt string }
 func (t Ticket) Dir() string { return "attempts/" + t.Attempt }
 
 type record struct {
-	ID, Repository, Attempt             string
+	ID, Repository, Attempt, Boot       string
 	Revision                            uint64
 	Trigger, Rerun                      queue.Trigger
 	QueuedAt, Deadline, End             time.Time

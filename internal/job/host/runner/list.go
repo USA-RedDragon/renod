@@ -16,7 +16,19 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 )
 
-func (r *record) recoverRunning(root *os.Root) (bool, error) {
+func normalizedBoot(raw string) string {
+	id := strings.ToLower(strings.TrimSpace(raw))
+	if len(id) != 36 || id[8] != '-' || id[13] != '-' || id[18] != '-' || id[23] != '-' {
+		return ""
+	}
+	hex := strings.ReplaceAll(id, "-", "")
+	if len(hex) != 32 || strings.Trim(hex, "0123456789abcdef") != "" || strings.Trim(hex, "0") == "" {
+		return ""
+	}
+	return id
+}
+
+func (r *record) recoverRunning(root *os.Root, boot string) (bool, error) {
 	t := r.ticket()
 	lock, err := host.TryLock(root, t.lock())
 	if errors.Is(err, host.ErrBusy) {
@@ -26,13 +38,16 @@ func (r *record) recoverRunning(root *os.Root) (bool, error) {
 		return false, err
 	}
 	defer lock.Close()
-	proof, err := host.Read(root, t.Dir()+"/confirmed-stopped")
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return false, err
-	}
-	if strings.TrimSpace(string(proof)) != t.Attempt {
-		slog.Warn("Supervisor lost; run quarantined until operator confirms termination", "job", t.Name, "attempt", t.Attempt)
-		return false, nil
+	prior, current := normalizedBoot(r.Boot), normalizedBoot(boot)
+	if prior == "" || current == "" || prior == current {
+		proof, err := host.Read(root, t.Dir()+"/confirmed-stopped")
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+		if strings.TrimSpace(string(proof)) != t.Attempt {
+			slog.Warn("Supervisor lost; run quarantined until operator confirms termination", "job", t.Name, "attempt", t.Attempt)
+			return false, nil
+		}
 	}
 	if err := host.Remove(root, t.Dir()+"/scratch"); err != nil {
 		return false, err
@@ -44,6 +59,7 @@ func (r *record) recoverRunning(root *os.Root) (bool, error) {
 }
 
 type snapshot struct {
+	boot   string
 	runs   []job.Run
 	unused []vcs.Credential
 	next   time.Time
@@ -68,7 +84,7 @@ func (s *snapshot) refresh(root *os.Root, r *record) (bool, error) {
 		return true, err
 	case queue.Running:
 		s.wakeAt(time.Now().Add(15 * time.Second))
-		return r.recoverRunning(root)
+		return r.recoverRunning(root, s.boot)
 	case queue.Finished:
 		return false, nil
 	}
@@ -155,7 +171,7 @@ func (r *record) capacity(ctx context.Context, root *os.Root) error {
 
 // List is a leader operation. Fence unclaimed launches before computing capacity.
 func (q *Runner) List(ctx context.Context) ([]job.Run, error) {
-	var s snapshot
+	s := snapshot{boot: q.boot}
 	err := q.store.WithLock(ctx, func(root *os.Root) error {
 		return scan(ctx, root, func(key string) error { return s.load(root, key) })
 	})

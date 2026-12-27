@@ -20,6 +20,7 @@ type Launch func(context.Context, Ticket, *os.File) error
 
 // Runner shares a durable store with other servers, supervisors and CLI clients.
 type Runner struct {
+	boot    string
 	store   *host.Store
 	spec    Spec
 	cleanup vcs.CredentialCleanup
@@ -28,7 +29,7 @@ type Runner struct {
 }
 
 func New(store *host.Store, spec Spec, cleanup vcs.CredentialCleanup, launch Launch) *Runner {
-	return &Runner{store: store, spec: spec, cleanup: cleanup, launch: launch, timers: make(chan time.Time, 1)}
+	return &Runner{boot: bootID(), store: store, spec: spec, cleanup: cleanup, launch: launch, timers: make(chan time.Time, 1)}
 }
 
 type secret struct {
@@ -164,6 +165,10 @@ func (t Ticket) transition(ctx context.Context, store *host.Store, from queue.St
 }
 
 func (t Ticket) Claim(ctx context.Context, store *host.Store) (Execution, error) {
+	return t.claim(ctx, store, bootID())
+}
+
+func (t Ticket) claim(ctx context.Context, store *host.Store, boot string) (Execution, error) {
 	var execution Execution
 	err := t.transition(ctx, store, queue.Waiting, func(root *os.Root, r *record) error {
 		if err := r.capacity(ctx, root); err != nil {
@@ -173,6 +178,7 @@ func (t Ticket) Claim(ctx context.Context, store *host.Store) (Execution, error)
 		if err != nil {
 			return err
 		}
+		r.Boot = normalizedBoot(boot)
 		r.Deadline = time.Now().UTC().Add(r.Spec.Platform.Deadline)
 		execution = Execution{r.Spec, r.Repository, credential, r.Deadline}
 		return nil
