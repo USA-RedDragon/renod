@@ -96,15 +96,35 @@ func TestObservedHandoverStopsWorkImmediately(t *testing.T) {
 		})
 		ctx, stop := context.WithCancel(t.Context())
 		defer stop()
+		drain, release := context.WithCancel(t.Context())
+		defer release()
 		m := metrics.New(prometheus.NewRegistry())
-		go leader.Run(ctx, client.CoordinationV1(), namespace, leader.Identity(""), m, func(ctx context.Context) { <-ctx.Done() })
+		queued := map[string]prometheus.Gauge{
+			"queued": m.Queued, "running": m.Running, "repositories": m.Repositories,
+			"credential releases": m.CredentialReleasesPending, "transient credential releases": m.TransientCredentialReleasesPending,
+		}
+		m.ConcurrencyLimit.Set(4)
+		canceled := make(chan struct{})
+		go leader.Run(ctx, client.CoordinationV1(), namespace, leader.Identity(""), m, func(ctx context.Context) {
+			for _, g := range queued {
+				g.Set(1)
+			}
+			m.LastSuccessfulSweep.SetToCurrentTime()
+			<-ctx.Done()
+			close(canceled)
+			<-drain.Done()
+		})
 		synctest.Wait()
+		if testutil.ToFloat64(m.Leader) != 1 {
+			t.Fatal("first replica not leading")
+		}
+		lastSweep := testutil.ToFloat64(m.LastSuccessfulSweep)
 		leases := client.CoordinationV1().Leases(namespace)
 		lease, err := leases.Get(ctx, "renovate-server", metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		next := "another-replica"
+		next := "example-org-successor"
 		lease.Spec.HolderIdentity = &next
 		if _, err := leases.Update(ctx, lease, metav1.UpdateOptions{}); err != nil {
 			t.Fatal(err)
@@ -112,8 +132,29 @@ func TestObservedHandoverStopsWorkImmediately(t *testing.T) {
 		stale.Store(true)
 		time.Sleep(2 * time.Second)
 		synctest.Wait()
-		if testutil.ToFloat64(m.Leader) != 0 || holder(t, client) != next {
-			t.Fatal("kept working after observing a successor")
+		select {
+		case <-canceled:
+		default:
+			t.Fatal("work context not canceled after observing a successor")
+		}
+		if holder(t, client) != next {
+			t.Fatal("successor lost the lease")
+		}
+		if got := testutil.ToFloat64(m.Leader); got != 0 {
+			t.Errorf("leader gauge while old work drains = %g; want 0", got)
+		}
+		release()
+		synctest.Wait()
+		for name, g := range queued {
+			if got := testutil.ToFloat64(g); got != 0 {
+				t.Errorf("%s gauge after old work joined = %g; want 0", name, got)
+			}
+		}
+		if got := testutil.ToFloat64(m.LastSuccessfulSweep); lastSweep == 0 || got != lastSweep {
+			t.Errorf("last successful sweep = %g; want unchanged nonzero value %g", got, lastSweep)
+		}
+		if got := testutil.ToFloat64(m.ConcurrencyLimit); got != 4 {
+			t.Errorf("concurrency limit = %g; want 4", got)
 		}
 	})
 }

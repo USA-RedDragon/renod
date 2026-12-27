@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
@@ -72,8 +73,15 @@ func runTerm(ctx context.Context, lock *resourcelock.LeaseLock, m *metrics.Metri
 	defer cancel()
 	started := make(chan struct{})
 	stopped := make(chan struct{})
+	var leadership sync.Mutex
+	loseLease := func() {
+		leadership.Lock()
+		m.Leader.Set(0)
+		cancel()
+		leadership.Unlock()
+	}
 	go leaderelection.RunOrDie(term, leaderelection.LeaderElectionConfig{
-		Lock:          termLock{LeaseLock: lock, started: started, stop: cancel},
+		Lock:          termLock{LeaseLock: lock, started: started, stop: loseLease},
 		LeaseDuration: 6 * time.Second,
 		RenewDeadline: 4 * time.Second,
 		RetryPeriod:   time.Second,
@@ -84,14 +92,20 @@ func runTerm(ctx context.Context, lock *resourcelock.LeaseLock, m *metrics.Metri
 	})
 	select {
 	case <-started:
-		if term.Err() == nil {
+		leadership.Lock()
+		active := term.Err() == nil
+		if active {
 			m.Leader.Set(1)
+		}
+		leadership.Unlock()
+		if active {
 			work(term)
 			m.Leader.Set(0)
 			m.Queued.Set(0)
 			m.Running.Set(0)
 			m.Repositories.Set(0)
 			m.CredentialReleasesPending.Set(0)
+			m.TransientCredentialReleasesPending.Set(0)
 		}
 		<-stopped
 	case <-stopped:
