@@ -20,13 +20,17 @@ const (
 func Run(t *testing.T, factory Factory) {
 	t.Helper()
 	run(t, factory, 2, map[string]func(*suite){
-		"recovery":               recovery,
-		"interrupted settlement": interruptedSettlement,
-		"cleanup pending":        cleanupPending,
-		"unknown start":          unknownStart,
-		"watch":                  watchChanges,
-		"conditional drop":       conditionalDrop,
+		"recovery":                 recovery,
+		"interrupted settlement":   interruptedSettlement,
+		"cleanup pending":          cleanupPending,
+		"unknown start":            unknownStart,
+		"watch":                    watchChanges,
+		"conditional drop":         conditionalDrop,
+		"independent writers":      independentWriters,
+		"promotion during acquire": promoteDuringAcquire,
+		"priority and capacity":    priority,
 	})
+	run(t, factory, 1, map[string]func(*suite){"transient failure": transientFailure})
 }
 
 // Handoff checks that even a stale leader cannot exceed a single slot.
@@ -61,22 +65,28 @@ type suite struct {
 	issuer     *Recorder
 	runner     job.Runner
 	controller *job.Controller
+	metrics    *metrics.Metrics
 }
 
 func (s *suite) open() {
 	s.runner = s.Open(s.issuer)
+	s.metrics = metrics.New(prometheus.NewRegistry())
 	s.controller = s.newController(s.runner)
 }
 
 func (s *suite) newController(r job.Runner) *job.Controller {
-	return job.New(r, s.issuer, s.limit, metrics.New(prometheus.NewRegistry()))
+	return job.New(r, s.issuer, s.limit, s.metrics)
 }
 
 func (s *suite) restart() { s.Restart(); s.open() }
 
+func (s *suite) writer() *job.Controller {
+	return job.New(s.Open(nil), nil, s.limit, metrics.New(prometheus.NewRegistry()))
+}
+
 func (s *suite) enqueue(repo string, trigger queue.Trigger, want queue.Outcome) {
 	s.t.Helper()
-	c := job.New(s.Open(nil), nil, s.limit, metrics.New(prometheus.NewRegistry()))
+	c := s.writer()
 	if got, err := c.Enqueue(s.t.Context(), repo, trigger); err != nil || got != want {
 		s.t.Fatalf("enqueue %s (%s): %q, %v; want %q", repo, trigger, got, err, want)
 	}

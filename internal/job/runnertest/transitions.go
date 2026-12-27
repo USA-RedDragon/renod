@@ -9,6 +9,7 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/job"
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 func conditionalDrop(s *suite) {
@@ -31,6 +32,9 @@ func conditionalDrop(s *suite) {
 	s.issuer.OnAcquire = func(context.Context, string) error { return vcs.ErrNotAccessible }
 	s.reconcile()
 	s.list(0)
+	if testutil.ToFloat64(s.metrics.StartFailures) != 0 {
+		s.t.Fatal("inaccessible repository counted as start failure")
+	}
 	s.evidence(nil, nil, nil)
 }
 
@@ -50,6 +54,9 @@ func unknownStart(s *suite) {
 	c := s.newController(lostResponse{s.runner})
 	if err := c.Reconcile(s.t.Context()); !errors.Is(err, job.ErrStartUnknown) {
 		s.t.Fatalf("unknown start: %v", err)
+	}
+	if testutil.ToFloat64(s.metrics.RunsStarted.WithLabelValues(string(queue.TriggerManual))) != 0 {
+		s.t.Fatal("unconfirmed start counted")
 	}
 	s.evidence([]string{first}, nil, []string{first})
 	calls := s.issuer.Calls()
@@ -106,12 +113,20 @@ func (interrupted) Settle(context.Context, job.Run, bool) (bool, error) {
 	return false, io.ErrUnexpectedEOF
 }
 
+func (s *suite) expectFailures(want float64) {
+	s.t.Helper()
+	if got := testutil.ToFloat64(s.metrics.RunsFinished.WithLabelValues("failure")); got != want {
+		s.t.Fatalf("counted %v failed runs; want %v", got, want)
+	}
+}
+
 func interruptedSettlement(s *suite) {
 	first := s.requestRerun()
 	c := s.newController(interrupted{s.runner})
 	if err := c.Reconcile(s.t.Context()); !errors.Is(err, io.ErrUnexpectedEOF) {
 		s.t.Fatalf("interrupted settlement: %v", err)
 	}
+	s.expectFailures(0)
 	runs := s.list(2)
 	next := successor(runs, first.ID)
 	if !runs[first.ID].PendingRerun || next.State != queue.Waiting || next.Trigger != queue.TriggerWebhook {
@@ -121,6 +136,7 @@ func interruptedSettlement(s *suite) {
 	s.restart()
 	s.reconcile()
 	s.reconcile()
+	s.expectFailures(1)
 	if s.list(2)[next.ID].State != queue.Running {
 		s.t.Fatal("replaced or blocked successor")
 	}
@@ -135,6 +151,7 @@ func cleanupPending(s *suite) {
 	}
 	s.reconcile()
 	runs := s.list(2)
+	s.expectFailures(1)
 	old := runs[first.ID]
 	if !old.CleanupPending || old.Settled || old.PendingRerun {
 		s.t.Fatal("cleanup did not consume rerun independently")
@@ -145,13 +162,14 @@ func cleanupPending(s *suite) {
 	}
 	ids := []string{first.ID, next.ID}
 	s.evidence(ids, ids[:1], ids)
-	if calls := s.issuer.Calls(); len(calls.Released) != 1 || calls.Released[0] != calls.Acquired[0] {
+	if calls := s.issuer.Calls(); len(calls.Acquired) != 2 || len(calls.Released) != 1 || calls.Released[0] != calls.Acquired[0] {
 		s.t.Fatal("unexpected retry or wrong credential")
 	}
 	s.issuer.OnRelease = nil
 	s.restart()
 	s.reconcile()
 	s.reconcile()
+	s.expectFailures(0)
 	s.evidence(ids, ids[:1], ids[1:])
 	if calls := s.issuer.Calls(); len(calls.Released) != 2 || calls.Released[1] != calls.Released[0] {
 		s.t.Fatal("cleanup did not retry original credential")
