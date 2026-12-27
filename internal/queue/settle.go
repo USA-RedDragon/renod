@@ -13,8 +13,8 @@ import (
 
 const annotationOn = "true"
 
-// settle handles a finished Job once: it queues the requested rerun, deletes
-// the token and counts the result.
+// settle handles a finished Job once: it deletes the token, queues the
+// requested rerun and counts the result.
 func (q *Queue) settle(ctx context.Context, name string) error {
 	if err := q.lock(ctx); err != nil {
 		return err
@@ -29,13 +29,13 @@ func (q *Queue) settle(ctx context.Context, name string) error {
 	}
 	_, condition := jobState(job)
 	repository := job.Annotations[annotationRepository]
+	if err := q.secrets.Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("delete Secret %s: %w", name, err)
+	}
 	if rerun := Trigger(job.Annotations[annotationRerun]); rerun != "" {
 		if _, err := q.enqueueLocked(ctx, repository, rerun); err != nil {
 			return err
 		}
-	}
-	if err := q.secrets.Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("delete Secret %s: %w", name, err)
 	}
 	patch := map[string]any{"metadata": map[string]any{"resourceVersion": job.ResourceVersion, "annotations": map[string]string{annotationSettled: annotationOn}}}
 	if value := job.Annotations[annotationTTL]; value != "" {

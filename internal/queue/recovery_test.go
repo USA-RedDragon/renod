@@ -1,6 +1,7 @@
 package queue_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -9,7 +10,10 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	batchv1 "k8s.io/api/batch/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	clienttesting "k8s.io/client-go/testing"
 )
 
 const recoveryRepo = "test/recovery"
@@ -52,5 +56,22 @@ func TestTTLAfterRestart(t *testing.T) {
 	}
 	if testutil.ToFloat64(e.metrics.Running) != 1 || testutil.ToFloat64(e.metrics.Queued) != 0 {
 		t.Error("wrong gauges after restart")
+	}
+}
+
+func TestFailedRerunDeletesFinishedToken(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 1)
+	e.enqueue(recoveryRepo, queue.TriggerSchedule, queue.Queued)
+	e.reconcile()
+	e.enqueue(recoveryRepo, queue.TriggerManual, queue.Rerun)
+	name := e.finish(recoveryRepo, batchv1.JobComplete)
+	failed := errors.New("create rejected")
+	e.client.PrependReactor("create", "jobs", func(clienttesting.Action) (bool, runtime.Object, error) { return true, nil, failed })
+	if err := e.queue.Reconcile(t.Context()); !errors.Is(err, failed) {
+		t.Fatal("expected failed rerun")
+	}
+	if _, err := e.client.CoreV1().Secrets(namespace).Get(t.Context(), name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Error("finished token retained while rerun blocked")
 	}
 }
