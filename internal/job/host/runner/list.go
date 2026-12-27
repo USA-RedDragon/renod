@@ -34,6 +34,9 @@ func (r *record) recoverRunning(root *os.Root) (bool, error) {
 		slog.Warn("Supervisor lost; run quarantined until operator confirms termination", "job", t.Name, "attempt", t.Attempt)
 		return false, nil
 	}
+	if err := host.Remove(root, t.Dir()+"/scratch"); err != nil {
+		return false, err
+	}
 	r.End = time.Now().UTC()
 	r.Failed = true
 	r.Revision++

@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package runner_test
 
 import (
@@ -100,6 +102,10 @@ func TestLostSupervisor(t *testing.T) {
 	if err != nil || len(list) != 1 || list[0].State != queue.Running || i.discarded != 0 {
 		t.Fatalf("not quarantined: %v", err)
 	}
+	scratch := filepath.Join(dir, ticket.Dir(), "scratch")
+	if err := os.Mkdir(scratch, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, ticket.Dir(), "confirmed-stopped"), []byte(ticket.Attempt), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -109,6 +115,9 @@ func TestLostSupervisor(t *testing.T) {
 	}
 	if err := r.Cleanup(ctx, list[0], time.Now().Add(time.Second)); err != nil || i.released != 1 {
 		t.Fatalf("release: %v", err)
+	}
+	if _, err := os.Stat(scratch); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("retained worker scratch after operator confirmation")
 	}
 	if _, err := r.Enqueue(ctx, repo, list[0].Rerun, &list[0]); err != nil {
 		t.Fatal(err)
