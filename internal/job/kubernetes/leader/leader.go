@@ -74,8 +74,8 @@ func runTerm(ctx context.Context, lock *resourcelock.LeaseLock, m *metrics.Metri
 	stopped := make(chan struct{})
 	go leaderelection.RunOrDie(term, leaderelection.LeaderElectionConfig{
 		Lock:          termLock{LeaseLock: lock, started: started, stop: cancel},
-		LeaseDuration: 15 * time.Second,
-		RenewDeadline: 10 * time.Second,
+		LeaseDuration: 6 * time.Second,
+		RenewDeadline: 4 * time.Second,
 		RetryPeriod:   time.Second,
 		Callbacks: leaderelection.LeaderCallbacks{
 			OnStartedLeading: func(context.Context) { close(started) },

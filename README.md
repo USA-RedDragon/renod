@@ -20,7 +20,7 @@ Run two replicas behind a Service. Use a Deployment with `strategy.type: Rolling
 
 Every replica accepts webhooks. Only the holder of the `renovate-server` Lease in the Jobs namespace starts and settles Jobs and runs scheduled sweeps. The server creates the Lease automatically. `renovate_server_leader` is 1 on the leader; other replicas report zero for the leader, queued and running gauges. On loss of leadership the replica stops its workers and rejoins the election without interrupting webhooks.
 
-On SIGTERM the pod fails readiness, keeps serving for five seconds while routes change, then allows ten seconds for open requests to finish. No `preStop` hook is needed. In parallel, the leader stops both workers before releasing the Lease. After a crash, another replica must wait for the 15-second Lease to expire.
+On SIGTERM the pod fails readiness, keeps serving for five seconds while routes change, then allows ten seconds for open requests to finish. No `preStop` hook is needed. In parallel, the leader stops both workers before releasing the Lease. After a crash, a standby waits for the last advertised Lease duration (six seconds) and its next election retry. A restarted server container can reclaim its own Lease immediately if `POD_UID` is set from `metadata.uid` through the downward API. Set it only on a single server container running one server process per Pod. Without it, each process uses a random identity.
 
 A second Lease, `renovate-server-start`, records the one Job whose start may still be in flight. Before reusing its slot, the server checks whether that Job started or changes its resource version so that a delayed start cannot succeed. Leave both Leases in place while replicas are running.
 
