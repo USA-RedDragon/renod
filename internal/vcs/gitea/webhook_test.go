@@ -32,6 +32,7 @@ func signed(event, fields string) vcstest.Request {
 	h.Set(signature, hex.EncodeToString(mac.Sum(nil)))
 	return vcstest.Request{Headers: h, Body: body}
 }
+
 func TestWebhookContract(t *testing.T) {
 	t.Parallel()
 	c := client(t, func(w http.ResponseWriter, r *http.Request, root string) {
@@ -40,8 +41,16 @@ func TestWebhookContract(t *testing.T) {
 		}
 		fmt.Fprint(w, metadata(root, lib, 1))
 	})
-	vcstest.Run(t, vcstest.Fixture{Decoder: c, SignatureHeader: signature, Repository: lib, Push: signed(push, pushBody), Feature: signed(push, `"ref":"refs/heads/topic","before":"aaa","after":"bbb"`), BodyEdit: signed(issues, humanEdit), TitleEdit: signed(issues, `"action":"edited","sender":{"id":10},"issue":{"user":{"id":7}},"changes":{"title":{"from":"old"}}`), SelfEdit: signed(issues, `"action":"edited","sender":{"id":7},"issue":{"user":{"id":7},"body":"new"},"changes":{"body":{"from":"old"}}`)})
+	vcstest.Run(t, vcstest.Fixture{
+		Decoder: c, SignatureHeader: signature, Repository: lib,
+		Push:      signed(push, pushBody),
+		Feature:   signed(push, `"ref":"refs/heads/topic","before":"aaa","after":"bbb"`),
+		BodyEdit:  signed(issues, humanEdit),
+		TitleEdit: signed(issues, `"action":"edited","sender":{"id":10},"issue":{"user":{"id":7}},"changes":{"title":{"from":"old"}}`),
+		SelfEdit:  signed(issues, `"action":"edited","sender":{"id":7},"issue":{"user":{"id":7},"body":"new"},"changes":{"body":{"from":"old"}}`),
+	})
 }
+
 func TestEvents(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

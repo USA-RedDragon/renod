@@ -36,6 +36,7 @@ func signed(event, fields string) vcstest.Request {
 	h.Set(signature, hex.EncodeToString(mac.Sum(nil)))
 	return vcstest.Request{Headers: h, Body: body}
 }
+
 func TestWebhookContract(t *testing.T) {
 	t.Parallel()
 	s := httptest.NewUnstartedServer(nil)
@@ -63,5 +64,12 @@ func TestWebhookContract(t *testing.T) {
 	if _, ok := c.Preflight(req.Headers); ok {
 		t.Fatal("accepted only compatibility signature")
 	}
-	vcstest.Run(t, vcstest.Fixture{Decoder: c, SignatureHeader: signature, Repository: lib, Push: signed(push, pushBody), Feature: signed(push, `"ref":"refs/heads/topic","before":"aaa","after":"bbb"`), BodyEdit: signed(issues, humanEdit), TitleEdit: signed(issues, `"action":"edited","sender":{"id":10},"issue":{"user":{"id":7}},"changes":{"title":{"from":"old"}}`), SelfEdit: signed(issues, `"action":"edited","sender":{"id":7},"issue":{"user":{"id":7},"body":"new"},"changes":{"body":{"from":"old"}}`)})
+	vcstest.Run(t, vcstest.Fixture{
+		Decoder: c, SignatureHeader: signature, Repository: lib,
+		Push:      signed(push, pushBody),
+		Feature:   signed(push, `"ref":"refs/heads/topic","before":"aaa","after":"bbb"`),
+		BodyEdit:  signed(issues, humanEdit),
+		TitleEdit: signed(issues, `"action":"edited","sender":{"id":10},"issue":{"user":{"id":7}},"changes":{"title":{"from":"old"}}`),
+		SelfEdit:  signed(issues, `"action":"edited","sender":{"id":7},"issue":{"user":{"id":7},"body":"new"},"changes":{"body":{"from":"old"}}`),
+	})
 }

@@ -123,3 +123,60 @@ func TestAccess(t *testing.T) {
 		})
 	}
 }
+
+func TestRepositoryRecheck(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, old, next string }{
+		{"archived", `"archived":false`, `"archived":true`},
+		{"disabled pull requests", `"has_pull_requests":true`, `"has_pull_requests":false`},
+		{"empty repository", `"empty":false`, `"empty":true`},
+		{"mirror", `"mirror":false`, `"mirror":true`},
+		{"fork", `"fork":false`, `"fork":true`},
+		{"unknown fork", `"fork":false`, `"fork":null`},
+		{"wrong clone origin", `https://`, `https://git.example.com/`},
+		{"read only", `"push":true`, `"push":false`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := client(t, func(w http.ResponseWriter, _ *http.Request, root string) {
+				fmt.Fprint(w, strings.Replace(metadata(root, lib, 1), tc.old, tc.next, 1))
+			})
+			credential, err := c.Acquire(t.Context(), lib)
+			if err == nil || credential.Value != "" {
+				t.Fatal("issued token despite repository state")
+			}
+		})
+	}
+}
+
+func TestIncompleteInventory(t *testing.T) {
+	t.Parallel()
+	for _, second := range []string{"empty", "repeated", "unavailable"} {
+		t.Run(second, func(t *testing.T) {
+			t.Parallel()
+			c := client(t, func(w http.ResponseWriter, r *http.Request, root string) {
+				w.Header().Set("X-Total-Count", "2")
+				if r.URL.Query().Get("page") != "1" {
+					switch second {
+					case "empty":
+						fmt.Fprint(w, "[]")
+						return
+					case "unavailable":
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
+					if r.URL.Query().Get("page") != "2" {
+						t.Error("missed repeated page")
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+				}
+				fmt.Fprintf(w, "[%s]", metadata(root, lib, 1))
+			})
+			repos, err := c.Repositories(t.Context())
+			if err == nil || len(repos) != 1 || repos[0].FullName != lib {
+				t.Fatalf("partial inventory: %v %v", repos, err)
+			}
+		})
+	}
+}

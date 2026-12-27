@@ -36,7 +36,11 @@ func RunTerm(ctx context.Context, q *job.Controller, gh *github.Client, schedule
 func ResolvePrincipal(ctx context.Context, lookup func(context.Context) (int64, error)) (string, error) {
 	p := &provider{principal: lookup}
 	var binding vcs.Binding
-	q := jobQueue{bind: func(ctx context.Context) error { var err error; binding, err = p.resolveBinding(ctx); return err }}
+	q := jobQueue{bind: func(ctx context.Context) error {
+		var err error
+		binding, err = p.resolveBinding(ctx)
+		return err
+	}}
 	err := q.awaitBinding(ctx)
 	return binding.Principal, err
 }
