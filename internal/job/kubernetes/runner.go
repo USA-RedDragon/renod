@@ -11,10 +11,12 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 	batchv1 "k8s.io/api/batch/v1"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	batchclient "k8s.io/client-go/kubernetes/typed/batch/v1"
+	coordination "k8s.io/client-go/kubernetes/typed/coordination/v1"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 )
 
@@ -22,6 +24,8 @@ var _ job.Runner = (*Runner)(nil)
 
 // Runner stores waiting runs as suspended Jobs and starts them in place.
 type Runner struct {
+	leases   coordination.LeaseInterface
+	cursor   *coordinationv1.Lease
 	jobs     batchclient.JobInterface
 	watch    batchclient.JobInterface
 	secrets  coreclient.SecretInterface
@@ -30,8 +34,8 @@ type Runner struct {
 }
 
 // New uses a separate, long-lived client for the watch.
-func New(jobs, watch batchclient.JobInterface, secrets coreclient.SecretInterface, template *Template, cleanup vcs.CredentialCleanup) *Runner {
-	return &Runner{jobs: jobs, watch: watch, secrets: secrets, template: template, cleanup: cleanup}
+func New(jobs, watch batchclient.JobInterface, secrets coreclient.SecretInterface, leases coordination.LeaseInterface, template *Template, cleanup vcs.CredentialCleanup) *Runner {
+	return &Runner{leases: leases, jobs: jobs, watch: watch, secrets: secrets, template: template, cleanup: cleanup}
 }
 
 type state int
@@ -73,7 +77,7 @@ func (q *Runner) list(ctx context.Context, selector string) ([]batchv1.Job, erro
 }
 
 func (q *Runner) patch(ctx context.Context, job *batchv1.Job, annotations map[string]string, spec map[string]any) (*batchv1.Job, error) {
-	patch := map[string]any{"metadata": map[string]any{"resourceVersion": job.ResourceVersion, "annotations": annotations}}
+	patch := map[string]any{"metadata": map[string]any{"uid": job.UID, "resourceVersion": job.ResourceVersion, "annotations": annotations}}
 	if spec != nil {
 		patch["spec"] = spec
 	}
@@ -131,6 +135,11 @@ func observed(run job.Run) (*batchv1.Job, error) {
 
 // List reads an authoritative snapshot without caching it.
 func (q *Runner) List(ctx context.Context) ([]job.Run, error) {
+	if q.cursor == nil {
+		if err := q.recoverStarts(ctx); err != nil {
+			return nil, err
+		}
+	}
 	jobs, err := q.list(ctx, "")
 	if err != nil {
 		return nil, err

@@ -93,7 +93,7 @@ func newEnv(t *testing.T, concurrency int) *env {
 		return false, nil, nil
 	})
 	e := &env{t: t, client: client, tokens: &tokens{errs: map[string]error{}}, metrics: metrics.New(prometheus.NewRegistry())}
-	e.runner = kubernetes.New(client.BatchV1().Jobs(namespace), client.BatchV1().Jobs(namespace), client.CoreV1().Secrets(namespace), tmpl, e.tokens)
+	e.runner = kubernetes.New(client.BatchV1().Jobs(namespace), client.BatchV1().Jobs(namespace), client.CoreV1().Secrets(namespace), client.CoordinationV1().Leases(namespace), tmpl, e.tokens)
 	e.queue = job.New(e.runner, e.tokens, concurrency, e.metrics)
 	return e
 }

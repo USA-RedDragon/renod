@@ -101,6 +101,15 @@ func writeJobResponse(t *testing.T, w http.ResponseWriter, payload string) {
 const leasePath = "/apis/coordination.k8s.io/v1/namespaces/renovate/leases/renovate-server"
 const heldLease = `{"apiVersion":"coordination.k8s.io/v1","kind":"Lease","metadata":{"name":"renovate-server"},"spec":{"holderIdentity":"alice","leaseDurationSeconds":15}}`
 
+func fixtureKey(t *testing.T) string {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+}
+
 func serverCommand(t *testing.T, endpoint string) (*cobra.Command, net.Listener) {
 	t.Helper()
 	var lc net.ListenConfig
@@ -113,16 +122,12 @@ func serverCommand(t *testing.T, endpoint string) (*cobra.Command, net.Listener)
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
 	root := command(t, endpoint, map[string]string{
 		"GITHUB_ENDPOINT":    endpoint,
 		"SCHEDULE_ENABLED":   "true",
 		"HTTP_BIND":          host,
 		"HTTP_PORT":          port,
-		"GITHUB_PRIVATE_KEY": string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})),
+		"GITHUB_PRIVATE_KEY": fixtureKey(t),
 	})
 	return root, listener
 }

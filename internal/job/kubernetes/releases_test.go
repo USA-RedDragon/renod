@@ -39,7 +39,7 @@ func TestPendingReleases(t *testing.T) {
 		ctx := t.Context()
 		client := fake.NewClientset()
 		secrets := client.CoreV1().Secrets(namespace)
-		q := kubernetes.New(nil, nil, secrets, nil, nil)
+		q := kubernetes.New(nil, nil, secrets, nil, nil, nil)
 		pending(t, q)
 		a := vcs.Credential{Value: "first", ExpiresBy: time.Now().Add(time.Second).UTC().Format(time.RFC3339Nano)}
 		b := vcs.Credential{Value: "second", ExpiresBy: time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)}
@@ -54,7 +54,7 @@ func TestPendingReleases(t *testing.T) {
 			t.Fatal("unexpected wire format")
 		}
 		time.Sleep(time.Second)
-		q = kubernetes.New(nil, nil, secrets, nil, nil)
+		q = kubernetes.New(nil, nil, secrets, nil, nil, nil)
 		pending(t, q, a, b)
 		if err := q.UpdateReleases(ctx, nil, nil); err != nil {
 			t.Fatal(err)
@@ -102,8 +102,8 @@ func TestPendingConcurrentWriters(t *testing.T) {
 	ctx := t.Context()
 	secrets := fake.NewClientset().CoreV1().Secrets(namespace)
 	race := &racingSecrets{SecretInterface: secrets}
-	first := kubernetes.New(nil, nil, race, nil, nil)
-	other := kubernetes.New(nil, nil, secrets, nil, nil)
+	first := kubernetes.New(nil, nil, race, nil, nil, nil)
+	other := kubernetes.New(nil, nil, secrets, nil, nil, nil)
 	expires := time.Now().Add(time.Hour).Format(time.RFC3339Nano)
 	a := vcs.Credential{Value: "a", ExpiresBy: expires}
 	b := vcs.Credential{Value: "b", ExpiresBy: expires}
@@ -157,7 +157,7 @@ func TestPendingInvalidSecret(t *testing.T) {
 			t.Parallel()
 			client := fake.NewClientset()
 			secrets := client.CoreV1().Secrets(namespace)
-			q := kubernetes.New(nil, nil, secrets, nil, nil)
+			q := kubernetes.New(nil, nil, secrets, nil, nil, nil)
 			ctx := t.Context()
 			add := []vcs.Credential{{Value: sensitiveRelease, ExpiresBy: time.Now().Add(time.Hour).Format(time.RFC3339Nano)}}
 			if err := q.UpdateReleases(ctx, add, nil); err != nil {
@@ -191,7 +191,7 @@ func TestPendingInvalidSecret(t *testing.T) {
 func TestPendingFailedWrite(t *testing.T) {
 	t.Parallel()
 	client := fake.NewClientset()
-	q := kubernetes.New(nil, nil, client.CoreV1().Secrets(namespace), nil, nil)
+	q := kubernetes.New(nil, nil, client.CoreV1().Secrets(namespace), nil, nil, nil)
 	ctx := t.Context()
 	expires := time.Now().Add(time.Hour).Format(time.RFC3339Nano)
 	a := vcs.Credential{Value: sensitiveRelease, ExpiresBy: expires}

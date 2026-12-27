@@ -22,7 +22,7 @@ Every replica accepts webhooks. Only the holder of the `renovate-server` Lease i
 
 On SIGTERM the pod fails readiness, keeps serving for five seconds while routes change, then allows ten seconds for open requests to finish. No `preStop` hook is needed. In parallel, the leader stops both workers before releasing the Lease. After a crash, another replica must wait for the 15-second Lease to expire.
 
-A Lease cannot fence a request already sent to Kubernetes. The start PATCH has a three-second timeout, but if a delayed request reaches the API after the client gives up, one extra Job could start beyond the concurrency limit.
+A second Lease, `renovate-server-start`, records the one Job whose start may still be in flight. Before reusing its slot, the server checks whether that Job started or changes its resource version so that a delayed start cannot succeed. Leave both Leases in place while replicas are running.
 
 ## Webhooks
 

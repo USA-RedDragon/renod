@@ -303,7 +303,7 @@ func TestSlowInitialList(t *testing.T) {
 		const first, second = "example-org/initial", "example-org/later"
 		e.manual(first, nil)
 		client := &slowListClient{&interleavingClient{Interface: e.client, JobInterface: e.client.BatchV1().Jobs(namespace)}, make(chan struct{})}
-		q := job.New(kubernetes.New(client.BatchV1().Jobs(namespace), e.client.BatchV1().Jobs(namespace), client.CoreV1().Secrets(namespace), nil, e.tokens), e.tokens, 1, e.metrics)
+		q := job.New(kubernetes.New(client.BatchV1().Jobs(namespace), e.client.BatchV1().Jobs(namespace), client.CoreV1().Secrets(namespace), client.CoordinationV1().Leases(namespace), nil, e.tokens), e.tokens, 1, e.metrics)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		defer close(client.release)

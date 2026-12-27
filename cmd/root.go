@@ -122,7 +122,7 @@ func newQueue(cfg *config.Config, tokens *github.Client, m *metrics.Metrics) (*j
 	if err != nil {
 		return nil, err
 	}
-	backend := kubernetes.New(clients.jobs.Jobs(ns), clients.watch.Jobs(ns), clients.secrets.Secrets(ns), template, tokens)
+	backend := kubernetes.New(clients.jobs.Jobs(ns), clients.watch.Jobs(ns), clients.secrets.Secrets(ns), clients.leases.Leases(ns), template, tokens)
 	if tokens != nil {
 		tokens.SetReleaseStore(backend)
 	}

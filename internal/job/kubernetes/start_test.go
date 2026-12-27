@@ -37,6 +37,9 @@ func TestStartPatchDeadline(t *testing.T) {
 		switch req.Method {
 		case http.MethodGet:
 			body = `{"items":[{"metadata":{"name":"example","annotations":{"renovate-server/repository":"example-org/app"}},"spec":{"suspend":true}}]}`
+			if strings.Contains(req.URL.Path, "/leases/") {
+				body = `{"metadata":{"name":"renovate-server-start","resourceVersion":"1"}}`
+			}
 		case http.MethodPatch:
 			patched = true
 			deadline, ok := req.Context().Deadline()
@@ -49,7 +52,7 @@ func TestStartPatchDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	q := job.New(kubernetes.New(client.BatchV1().Jobs(namespace), e.client.BatchV1().Jobs(namespace), client.CoreV1().Secrets(namespace), nil, e.tokens), e.tokens, 1, e.metrics)
+	q := job.New(kubernetes.New(client.BatchV1().Jobs(namespace), e.client.BatchV1().Jobs(namespace), client.CoreV1().Secrets(namespace), client.CoordinationV1().Leases(namespace), nil, e.tokens), e.tokens, 1, e.metrics)
 	if err := q.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +211,12 @@ func TestAmbiguousStartThenAccessLost(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 1)
 	e.enqueue(recoveryRepo, queue.TriggerManual, queue.Queued)
-	e.client.PrependReactor("patch", "jobs", func(clienttesting.Action) (bool, runtime.Object, error) { return true, nil, io.ErrUnexpectedEOF })
+	e.client.PrependReactor("patch", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		if p, ok := a.(clienttesting.PatchAction); ok && strings.Contains(string(p.GetPatch()), `"suspend":false`) {
+			return true, nil, io.ErrUnexpectedEOF
+		}
+		return false, nil, nil
+	})
 	if err := e.queue.Reconcile(t.Context()); !errors.Is(err, io.ErrUnexpectedEOF) || len(e.tokens.revoked) != 0 {
 		t.Fatal("ambiguous start revoked")
 	}

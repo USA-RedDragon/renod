@@ -35,7 +35,11 @@ const (
 // check: a rerun is due only if that run still exists and is not settled.
 // There may be at most one waiting and one running run per repository.
 // Transitions must reject stale observations and be safe to repeat after a
-// leader change. Watch must join all work before returning on cancellation.
+// leader change. List must account for or fence any unconfirmed start before
+// returning a snapshot. Start must reject a superseded plan, even when an old
+// caller resumes after handover. Neither late requests nor lost responses may
+// let serial dispatchers exceed their shared limit of active runs.
+// Watch must join all work before returning on cancellation.
 type Runner interface {
 	Enqueue(ctx context.Context, repository string, trigger queue.Trigger, predecessor *Run) (queue.Outcome, error)
 	List(ctx context.Context) ([]Run, error)

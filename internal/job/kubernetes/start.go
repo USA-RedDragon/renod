@@ -27,6 +27,10 @@ func (q *Runner) Start(ctx context.Context, run jobs.Run, token vcs.Credential) 
 		q.cleanup.Discard(ctx, token)
 		return jobs.Run{}, false, ctx.Err()
 	}
+	if err := q.reserve(ctx, run); err != nil {
+		q.cleanup.Discard(ctx, token)
+		return jobs.Run{}, false, err
+	}
 	secret := tokenSecret(job, token)
 	stored, err := q.secrets.Create(ctx, secret, metav1.CreateOptions{})
 	if apierrors.IsAlreadyExists(err) {
@@ -39,7 +43,11 @@ func (q *Runner) Start(ctx context.Context, run jobs.Run, token vcs.Credential) 
 		}
 		return jobs.Run{}, false, fmt.Errorf("could not store the token of Job %s", job.Name)
 	}
-	return q.resume(ctx, job, stored)
+	result, count, err := q.resume(ctx, job, stored)
+	if errors.Is(err, jobs.ErrStartUnknown) {
+		q.cursor = nil
+	}
+	return result, count, err
 }
 
 func (q *Runner) resume(ctx context.Context, job *batchv1.Job, stored *corev1.Secret) (jobs.Run, bool, error) {
