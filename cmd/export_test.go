@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"context"
+	"time"
 
+	"github.com/USA-RedDragon/renovate-server/internal/config"
 	"github.com/USA-RedDragon/renovate-server/internal/job"
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
@@ -37,4 +39,24 @@ func ResolvePrincipal(ctx context.Context, lookup func(context.Context) (int64, 
 	q := jobQueue{bind: func(ctx context.Context) error { var err error; binding, err = p.resolveBinding(ctx); return err }}
 	err := q.awaitBinding(ctx)
 	return binding.Principal, err
+}
+
+type Selection struct {
+	vcs.Platform
+	Allowed   func(string) bool
+	Principal string
+	Timeout   time.Duration
+	Ready     bool
+}
+
+func Select(ctx context.Context, cfg *config.Config, manual bool) (Selection, error) {
+	p, err := selectProvider(ctx, cfg, manual)
+	if err != nil {
+		return Selection{}, err
+	}
+	b, err := p.resolveBinding(ctx)
+	if err != nil {
+		return Selection{}, err
+	}
+	return Selection{p.platform, p.valid, b.Principal, p.timeout, p.issuer != nil && p.lister != nil && p.decoder != nil && p.retries == nil}, nil
 }

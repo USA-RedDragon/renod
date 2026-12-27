@@ -47,6 +47,8 @@ func selectProvider(ctx context.Context, cfg *config.Config, manual bool) (*prov
 		return nil, err
 	}
 	switch cfg.Provider {
+	case config.ProviderGitea:
+		return giteaProvider(cfg, manual)
 	case config.ProviderGitHub:
 		return githubProvider(cfg, manual)
 	default:
