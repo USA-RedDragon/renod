@@ -29,6 +29,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/spf13/cobra"
 	"k8s.io/client-go/kubernetes"
+	batchclient "k8s.io/client-go/kubernetes/typed/batch/v1"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
@@ -101,6 +102,7 @@ func namespace(cfg *config.Config) (string, error) {
 type jobQueue struct {
 	*queue.Queue
 	client    kubernetes.Interface
+	watchJobs batchclient.JobInterface
 	namespace string
 }
 
@@ -117,12 +119,23 @@ func newQueue(cfg *config.Config, tokens queue.TokenSource, m *metrics.Metrics) 
 	if err != nil {
 		return nil, fmt.Errorf("failed to configure the Kubernetes client: %w", err)
 	}
+	// Allow the reflector's 5-10 minute watch plus a minute for the server to close it.
+	restConfig.Timeout = 11 * time.Minute
+	watchClient, err := batchclient.NewForConfig(restConfig)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create the Job watch client: %w", err)
+	}
 	restConfig.Timeout = apiTimeout
 	client, err := kubernetes.NewForConfig(restConfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create the Kubernetes client: %w", err)
 	}
-	return &jobQueue{Queue: queue.New(client, ns, template, tokens, cfg.Jobs.Concurrency, m), client: client, namespace: ns}, nil
+	return &jobQueue{
+		Queue:     queue.New(client, ns, template, tokens, cfg.Jobs.Concurrency, m),
+		client:    client,
+		watchJobs: watchClient.Jobs(ns),
+		namespace: ns,
+	}, nil
 }
 
 func newGitHub(cfg *config.Config) (*github.Client, error) {
@@ -169,7 +182,7 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 				sweeper := sweep.New(gh, f, enqueueFor(q, queue.TriggerSchedule), m)
 				workers.Go(func() { sweeper.Run(term, cfg.Schedule.Interval) })
 			}
-			q.Run(term, cfg.Jobs.PollInterval, func(err error) {
+			q.Run(term, q.watchJobs, func(err error) {
 				if err != nil {
 					slog.Error("Queue pass failed", "error", err)
 				}

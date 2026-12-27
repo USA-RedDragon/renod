@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/github"
@@ -15,6 +16,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	batchclient "k8s.io/client-go/kubernetes/typed/batch/v1"
 )
 
 const (
@@ -218,9 +220,12 @@ func (q *Queue) dispatch(ctx context.Context, jobs []batchv1.Job) error {
 	return errors.Join(append(errs, ctx.Err())...)
 }
 
-// Run reconciles once per interval and after each Enqueue until ctx ends.
-// done is called with the result of each pass.
-func (q *Queue) Run(ctx context.Context, interval time.Duration, done func(error)) {
+// Run watches managed Jobs for one leader term and reports each pass to done.
+func (q *Queue) Run(ctx context.Context, jobs batchclient.JobInterface, done func(error)) {
+	var workers sync.WaitGroup
+	workers.Go(func() { q.watchJobs(ctx, jobs) })
+	defer workers.Wait()
+
 	for {
 		started := time.Now()
 		err := q.Reconcile(ctx)
@@ -228,7 +233,7 @@ func (q *Queue) Run(ctx context.Context, interval time.Duration, done func(error
 			return
 		}
 		done(err)
-		delay := interval
+		delay := 5 * time.Minute
 		if err != nil {
 			delay = min(delay, startBackoff)
 		}

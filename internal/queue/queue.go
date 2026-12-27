@@ -61,7 +61,7 @@ type Queue struct {
 	tokens      TokenSource
 	concurrency int
 	metrics     *metrics.Metrics
-	wake        chan struct{}
+	wake        jobChanges
 
 	// mu serializes the decisions about which Jobs of a repository exist.
 	mu chan struct{}
@@ -112,7 +112,7 @@ func (q *Queue) CheckAPI(ctx context.Context) error {
 }
 
 func (q *Queue) list(ctx context.Context, selector string) ([]batchv1.Job, error) {
-	labels := labelManagedBy + "=" + managedBy
+	labels := managedSelector
 	if selector != "" {
 		labels += "," + selector
 	}
@@ -173,10 +173,7 @@ func (q *Queue) Enqueue(ctx context.Context, repository string, trigger Trigger)
 		return "", err
 	}
 	slog.Debug("Run requested", "repository", repository, "trigger", trigger, "outcome", outcome)
-	select {
-	case q.wake <- struct{}{}:
-	default:
-	}
+	q.wake.signal()
 	return outcome, nil
 }
 

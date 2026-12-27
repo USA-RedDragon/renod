@@ -12,6 +12,8 @@ Each run is a Job made from a manifest you supply. A waiting run is a suspended 
 - Webhook and manual runs start before scheduled ones. Otherwise the oldest starts first.
 - When a Job starts, it gets a GitHub token that can access only its own repository. The token is kept in a Secret that is deleted when the Job finishes.
 
+The leader watches for changes to managed Jobs, including runs queued by another replica or the `run` command. Each change wakes the queue. The leader reads the current Jobs from Kubernetes before deciding what to start or settle. Failed starts are retried after one minute. A check after five quiet minutes catches missed changes without repeatedly listing Jobs while the queue is idle.
+
 ## Rolling updates
 
 Run two replicas behind a Service. Use a Deployment with `strategy.type: RollingUpdate`, `maxUnavailable: 0`, `maxSurge: 1` and `terminationGracePeriodSeconds: 45` on the pod. Probe `/healthz` for liveness and `/readyz` for readiness.
@@ -69,7 +71,7 @@ rules:
     verbs: [create, get, update]
   - apiGroups: [batch]
     resources: [jobs]
-    verbs: [create, get, list, patch, delete]
+    verbs: [create, get, list, watch, patch, delete]
   - apiGroups: [""]
     resources: [secrets]
     verbs: [create, update, delete]

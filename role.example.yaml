@@ -8,7 +8,7 @@ rules:
     verbs: [create, get, update]
   - apiGroups: [batch]
     resources: [jobs]
-    verbs: [create, get, list, patch, delete]
+    verbs: [create, get, list, watch, patch, delete]
   - apiGroups: [""]
     resources: [secrets]
     verbs: [create, update, delete]
