@@ -40,7 +40,12 @@ func (q *Queue) start(ctx context.Context, job *batchv1.Job) error {
 	if err != nil {
 		return fmt.Errorf("store the token of Job %s: %w", job.Name, err)
 	}
-	if err := q.patch(ctx, job.Name, map[string]any{"spec": map[string]any{"suspend": false}}); err != nil {
+	// Keep the TTL controller from deleting rerun requests during an outage.
+	patch := map[string]any{"spec": map[string]any{"suspend": false, "ttlSecondsAfterFinished": nil}}
+	if ttl := job.Spec.TTLSecondsAfterFinished; ttl != nil {
+		patch["metadata"] = map[string]any{"annotations": map[string]string{annotationTTL: fmt.Sprint(*ttl)}}
+	}
+	if err := q.patch(ctx, job.Name, patch); err != nil {
 		return err
 	}
 	trigger := job.Annotations[annotationTrigger]

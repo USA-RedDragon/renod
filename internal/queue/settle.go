@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
 
 	batchv1 "k8s.io/api/batch/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -36,7 +37,15 @@ func (q *Queue) settle(ctx context.Context, name string) error {
 	if err := q.secrets.Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("delete Secret %s: %w", name, err)
 	}
-	if err := q.annotate(ctx, job, annotationSettled, annotationOn); err != nil {
+	patch := map[string]any{"metadata": map[string]any{"resourceVersion": job.ResourceVersion, "annotations": map[string]string{annotationSettled: annotationOn}}}
+	if value := job.Annotations[annotationTTL]; value != "" {
+		ttl, err := strconv.ParseInt(value, 10, 32)
+		if err != nil {
+			return fmt.Errorf("parse TTL of Job %s: %w", name, err)
+		}
+		patch["spec"] = map[string]any{"ttlSecondsAfterFinished": ttl}
+	}
+	if err := q.patch(ctx, name, patch); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil
 		}

@@ -30,6 +30,7 @@ const (
 	annotationQueuedAt   = "renovate-server/queued-at"
 	annotationRerun      = "renovate-server/rerun"
 	annotationSettled    = "renovate-server/settled"
+	annotationTTL        = "renovate-server/ttl-seconds-after-finished"
 
 	// An installation token expires after an hour, so a longer run would fail.
 	defaultDeadlineSeconds = 3600
