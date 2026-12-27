@@ -116,6 +116,46 @@ func TestSuspendedJobStatusDoesNotWake(t *testing.T) {
 	})
 }
 
+func TestBusyArrivalCannotPostponeCleanupRetry(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, 1)
+		const finished, active = "example-org/finished", "example-org/active"
+		e.manual(finished, nil)
+		e.tokens.revokeErr = errors.New("temporarily unavailable")
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go e.queue.Run(ctx, func(error) {})
+		synctest.Wait()
+		if e.running(finished) != 1 {
+			t.Fatal("first Job did not start")
+		}
+		e.manual(active, nil)
+		synctest.Wait()
+		e.finish(finished, batchv1.JobComplete)
+		synctest.Wait()
+		if e.running(active) != 1 {
+			t.Fatal("failed cleanup must not occupy the next Job's slot")
+		}
+
+		time.Sleep(time.Minute - time.Millisecond)
+		e.tokens.mu.Lock()
+		e.tokens.revokeErr = nil
+		e.tokens.mu.Unlock()
+		e.manual("example-org/new-arrival", nil)
+		synctest.Wait()
+		const settled = "renovate-server/settled"
+		if e.jobs(finished)[0].Annotations[settled] != "cleanup-pending" {
+			t.Fatal("cleanup retried before its deadline")
+		}
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		if e.jobs(finished)[0].Annotations[settled] != "true" {
+			t.Fatal("arrival batch delayed credential cleanup at its retry deadline")
+		}
+	})
+}
+
 func TestExternalJobChanges(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
