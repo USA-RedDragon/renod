@@ -16,13 +16,22 @@ import (
 	"k8s.io/client-go/util/retry"
 )
 
-// Run calls work for each term. Work must join its workers before returning.
-func Run(ctx context.Context, client coordination.LeasesGetter, namespace string, m *metrics.Metrics, work func(context.Context)) {
+// Identity is stable across restarts of the sole server container in a Pod.
+// Without a downward API Pod UID, each process must use a distinct identity.
+func Identity(uid string) string {
 	host, _ := os.Hostname()
+	if uid == "" {
+		uid = string(uuid.NewUUID())
+	}
+	return host + "_" + uid
+}
+
+// Run calls work for each term. Work must join its workers before returning.
+func Run(ctx context.Context, client coordination.LeasesGetter, namespace, identity string, m *metrics.Metrics, work func(context.Context)) {
 	lock := &resourcelock.LeaseLock{
 		LeaseMeta:  metav1.ObjectMeta{Name: "renovate-server", Namespace: namespace},
 		Client:     client,
-		LockConfig: resourcelock.ResourceLockConfig{Identity: host + "_" + string(uuid.NewUUID())},
+		LockConfig: resourcelock.ResourceLockConfig{Identity: identity},
 	}
 	for ctx.Err() == nil {
 		runTerm(ctx, lock, m, work)

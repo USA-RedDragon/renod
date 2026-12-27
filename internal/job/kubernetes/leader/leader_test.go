@@ -39,7 +39,7 @@ func TestHandoverWaitsForWorkers(t *testing.T) {
 		defer stopSecond()
 		m := metrics.New(prometheus.NewRegistry())
 		joined := make(chan struct{})
-		go leader.Run(first, client.CoordinationV1(), namespace, m, func(ctx context.Context) {
+		go leader.Run(first, client.CoordinationV1(), namespace, leader.Identity(""), m, func(ctx context.Context) {
 			m.Queued.Set(2)
 			m.Running.Set(1)
 			<-ctx.Done()
@@ -51,7 +51,7 @@ func TestHandoverWaitsForWorkers(t *testing.T) {
 			t.Fatal("first replica not leading")
 		}
 		standby := metrics.New(prometheus.NewRegistry())
-		go leader.Run(second, client.CoordinationV1(), namespace, standby, func(ctx context.Context) { <-ctx.Done() })
+		go leader.Run(second, client.CoordinationV1(), namespace, leader.Identity(""), standby, func(ctx context.Context) { <-ctx.Done() })
 		synctest.Wait()
 		stopFirst()
 		time.Sleep(3 * time.Second)
@@ -92,7 +92,7 @@ func TestLossCancelsWorkAndRejoins(t *testing.T) {
 		ctx, stop := context.WithCancel(t.Context())
 		defer stop()
 		var starts, stops atomic.Int32
-		go leader.Run(ctx, client.CoordinationV1(), namespace, m, func(ctx context.Context) {
+		go leader.Run(ctx, client.CoordinationV1(), namespace, leader.Identity(""), m, func(ctx context.Context) {
 			starts.Add(1)
 			m.Running.Set(1)
 			<-ctx.Done()

@@ -129,7 +129,7 @@ func newQueue(cfg *config.Config, tokens *github.Client, m *metrics.Metrics) (*j
 	return &jobQueue{
 		Controller: job.New(backend, tokens, cfg.Jobs.Concurrency, m),
 		lead: func(ctx context.Context, work func(context.Context)) {
-			leader.Run(ctx, clients.leases, ns, m, work)
+			leader.Run(ctx, clients.leases, ns, leader.Identity(os.Getenv("POD_UID")), m, work)
 		},
 		checkAPI: backend.CheckAPI,
 	}, nil
