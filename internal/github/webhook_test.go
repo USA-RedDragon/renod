@@ -21,6 +21,7 @@ import (
 )
 
 const (
+	ping              = "ping"
 	installationEvent = "installation"
 	repoA             = "example-org/a"
 	secret            = "example-secret"
@@ -53,7 +54,7 @@ func deliver(t *testing.T, event, body, signature string, enqueueErr error) (int
 	t.Helper()
 	var queued []string
 	m := metrics.New(prometheus.NewRegistry())
-	h := newHandler(secret, filter.New([]string{ownerGlob}, true), func(_ context.Context, name string) error {
+	h := newHandler(filter.New([]string{ownerGlob}, true), func(_ context.Context, name string) error {
 		queued = append(queued, name)
 		return enqueueErr
 	}, m, func(context.Context, int64) ([]github.Repository, error) {
@@ -147,7 +148,7 @@ func TestEvents(t *testing.T) {
 		{"installed", installationEvent, []string{`"action":"created"`, installed, `"repositories":[{"id":1,"full_name":"example-org/a"},{"id":2,"full_name":"mallory/b"},{"id":3,"full_name":"example-org/c"}]`}, []string{repoA, "example-org/c"}},
 		{"uninstalled", installationEvent, []string{`"action":"deleted"`, `"repositories":[{"full_name":"example-org/a"}]`}, nil},
 		{"repository added", "installation_repositories", []string{`"action":"added"`, installed, `"repositories_added":[{"id":1,"full_name":"example-org/a"}]`}, []string{repoA}},
-		{"ping", "ping", []string{`"zen":"example"`}, nil},
+		{ping, ping, []string{`"zen":"example"`}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -172,7 +173,7 @@ func TestUnknownEventMetricsCardinality(t *testing.T) {
 	t.Parallel()
 	const body = `{"zen":"example"}`
 	m := metrics.New(prometheus.NewRegistry())
-	h := newHandler(secret, filter.New(nil, true), nil, m, nil, github.Webhook{})
+	h := newHandler(filter.New(nil, true), nil, m, nil, github.Webhook{})
 	for _, event := range []string{"example_event", "another_example_event"} {
 		r := signedRequest(t.Context(), event, body)
 		w := httptest.NewRecorder()
@@ -200,7 +201,7 @@ func TestErrors(t *testing.T) {
 	}
 }
 
-func newHandler(secret string, f *filter.Filter, enqueue webhook.EnqueueFunc, m *metrics.Metrics, list func(context.Context, int64) ([]github.Repository, error), options github.Webhook) *webhook.Handler {
+func newHandler(f *filter.Filter, enqueue webhook.EnqueueFunc, m *metrics.Metrics, list func(context.Context, int64) ([]github.Repository, error), options github.Webhook) *webhook.Handler {
 	options.Secret = secret
 	options.Filter = f
 	options.List = list

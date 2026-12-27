@@ -33,7 +33,7 @@ func TestInstallationWithoutOptionalRepositoryList(t *testing.T) {
 	t.Parallel()
 	const body = `{"action":"created","sender":` + otherBot + `,` + installed + `}`
 	var queued []string
-	h := newHandler(secret, filter.New([]string{ownerGlob}, false), func(_ context.Context, name string) error {
+	h := newHandler(filter.New([]string{ownerGlob}, false), func(_ context.Context, name string) error {
 		queued = append(queued, name)
 		return nil
 	}, metrics.New(prometheus.NewRegistry()), func(context.Context, int64) ([]github.Repository, error) {
@@ -51,7 +51,7 @@ func TestInstallationMetadataError(t *testing.T) {
 	t.Parallel()
 	const body = `{"action":"added",` + installed + `,"repositories_added":` + stubs + `}`
 	queued := 0
-	h := newHandler(secret, filter.New([]string{ownerGlob}, false), func(_ context.Context, _ string) error {
+	h := newHandler(filter.New([]string{ownerGlob}, false), func(_ context.Context, _ string) error {
 		queued++
 		return nil
 	}, metrics.New(prometheus.NewRegistry()), func(context.Context, int64) ([]github.Repository, error) {
@@ -78,7 +78,7 @@ func TestInstallationFiltersCurrentRepositoryMetadata(t *testing.T) {
 		t.Run(tc.event, func(t *testing.T) {
 			t.Parallel()
 			var queued []string
-			h := newHandler(secret, filter.New([]string{ownerGlob}, false), func(_ context.Context, name string) error {
+			h := newHandler(filter.New([]string{ownerGlob}, false), func(_ context.Context, name string) error {
 				queued = append(queued, name)
 				return nil
 			}, metrics.New(prometheus.NewRegistry()), func(_ context.Context, id int64) ([]github.Repository, error) {

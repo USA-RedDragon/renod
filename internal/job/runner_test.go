@@ -112,12 +112,22 @@ func TestRunnerLoop(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		var last error
-		go controller.Run(ctx, func(err error) { last = err })
+		resume := make(chan struct{})
+		go controller.Run(ctx, func(err error) {
+			last = err
+			if errors.Is(err, job.ErrStartUnknown) {
+				select {
+				case <-ctx.Done():
+				case <-resume:
+				}
+			}
+		})
 		synctest.Wait()
 		if !errors.Is(last, job.ErrStartUnknown) || !slices.Equal(m.attempts, []string{b}) {
 			t.Fatalf("ambiguous start: %v, %v", last, m.attempts)
 		}
 		m.failure = nil
+		close(resume)
 		time.Sleep(time.Minute)
 		synctest.Wait()
 		if last != nil || !slices.Equal(m.attempts, []string{b, b}) {

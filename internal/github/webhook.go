@@ -195,10 +195,8 @@ func (d *delivery) Repositories(ctx context.Context) ([]string, error) {
 		}
 	}
 	names := make([]string, 0, len(repos))
-	for _, repo := range repos {
-		if ctx.Err() != nil {
-			break
-		}
+	for i := 0; i < len(repos) && ctx.Err() == nil; i++ {
+		repo := repos[i]
 		if h.Filter.Match(repo.metadata()) {
 			names = append(names, repo.FullName)
 		}

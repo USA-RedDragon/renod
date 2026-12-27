@@ -13,6 +13,7 @@ import (
 
 func TestRunCredentials(t *testing.T) {
 	t.Parallel()
+	const value = "example"
 	const endpoint = "https://api.example.org/"
 	platform := github.Platform(endpoint)
 	if platform.Name != "github" || platform.Endpoint != endpoint || platform.Deadline != time.Hour {
@@ -24,9 +25,9 @@ func TestRunCredentials(t *testing.T) {
 			w := httptest.NewRecorder()
 			switch r.URL.Path {
 			case "/repos/example-org/app/installation":
-				w.WriteString(`{"id":7}`)
+				_, _ = w.WriteString(`{"id":7}`)
 			case "/app/installations/7/access_tokens":
-				w.WriteString(`{"token":"example"}`)
+				_, _ = w.WriteString(`{"token":"example"}`)
 			case revokePath:
 				calls++
 				if r.Header.Get("Authorization") != "Bearer example" {
@@ -40,10 +41,10 @@ func TestRunCredentials(t *testing.T) {
 		})
 		c := newRevoker(t, endpoint, &http.Client{Transport: transport})
 		grant, err := c.Acquire(t.Context(), "example-org/app")
-		if err != nil || grant.Value != "example" || grant.ExpiresBy != time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano) {
+		if err != nil || grant.Value != value || grant.ExpiresBy != time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano) {
 			t.Fatalf("bad credential or expiry: %v", err)
 		}
-		for _, g := range []vcs.Credential{grant, {Value: "example"}, {Value: "example", ExpiresBy: "malformed"}} {
+		for _, g := range []vcs.Credential{grant, {Value: value}, {Value: value, ExpiresBy: "malformed"}} {
 			if err := c.Release(t.Context(), g); err != nil {
 				t.Fatal(err)
 			}

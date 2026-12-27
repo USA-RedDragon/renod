@@ -44,7 +44,7 @@ func TestDeliveryBodyDeadline(t *testing.T) {
 			}
 			return 0, os.ErrDeadlineExceeded
 		}))
-		h := newHandler(secret, filter.New(nil, true), nil, metrics.New(prometheus.NewRegistry()), nil, github.Webhook{})
+		h := newHandler(filter.New(nil, true), nil, metrics.New(prometheus.NewRegistry()), nil, github.Webhook{})
 		h.ServeHTTP(w, r)
 		if w.Code != http.StatusServiceUnavailable {
 			t.Errorf("status %d, want %d for a timed-out body", w.Code, http.StatusServiceUnavailable)
@@ -57,7 +57,7 @@ func TestDeliveryDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const body = `{"action":"added","installation":{"id":23},"repositories_added":[{"id":1,"full_name":"example-org/a"},{"id":2,"full_name":"example-org/b"}]}`
 		var queued []string
-		h := newHandler(secret, filter.New([]string{ownerGlob}, true), func(ctx context.Context, name string) error {
+		h := newHandler(filter.New([]string{ownerGlob}, true), func(ctx context.Context, name string) error {
 			timer := time.NewTimer(5 * time.Second)
 			defer timer.Stop()
 			select {

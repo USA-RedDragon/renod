@@ -27,7 +27,7 @@ func TestDecide(t *testing.T) {
 		{"promote", []queue.Entry{finished, waiting}, queue.TriggerManual, queue.AlreadyQueued, 1},
 		{"preserve urgent", []queue.Entry{urgent}, queue.TriggerManual, queue.AlreadyQueued, -1},
 		{"no demotion", []queue.Entry{urgent}, queue.TriggerSchedule, queue.AlreadyQueued, -1},
-		{"busy", []queue.Entry{running}, queue.TriggerSchedule, queue.AlreadyRunning, -1},
+		{"already running", []queue.Entry{running}, queue.TriggerSchedule, queue.AlreadyRunning, -1},
 		{"rerun", []queue.Entry{running}, queue.TriggerWebhook, queue.Rerun, 0},
 		{"coalesce", []queue.Entry{running, waiting}, queue.TriggerWebhook, queue.AlreadyQueued, 1},
 	} {

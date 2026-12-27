@@ -70,7 +70,7 @@ func newBotHandler(t *testing.T, offline *atomic.Bool, lookups *atomic.Int32, ig
 	if err != nil {
 		t.Fatal(err)
 	}
-	return newHandler(secret, filter.New([]string{ownerGlob}, true), func(_ context.Context, name string) error {
+	return newHandler(filter.New([]string{ownerGlob}, true), func(_ context.Context, name string) error {
 		if name != app {
 			t.Errorf("queued %q, want %q", name, app)
 		}

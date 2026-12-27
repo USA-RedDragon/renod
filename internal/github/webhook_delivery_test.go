@@ -22,17 +22,18 @@ import (
 func TestDeliveryContract(t *testing.T) {
 	t.Parallel()
 	const (
-		pr          = "pull_request"
-		access      = "installation_repositories"
-		created     = `{"action":"created",` + installed + `}`
-		defaultPush = `{"ref":"refs/heads/main",` + repo + `}`
-		missingID   = "missing installation ID\n"
-		unavailable = "GitHub App bot identity unavailable\n"
-		canceled    = "delivery canceled before all runs were queued\n"
-		ignored     = "ignored"
-		failed      = "failed"
-		queued      = "queued"
-		invalid     = "invalid"
+		lookupFailure = "lookup"
+		pr            = "pull_request"
+		access        = "installation_repositories"
+		created       = `{"action":"created",` + installed + `}`
+		defaultPush   = `{"ref":"refs/heads/main",` + repo + `}`
+		missingID     = "missing installation ID\n"
+		unavailable   = "GitHub App bot identity unavailable\n"
+		canceled      = "delivery canceled before all runs were queued\n"
+		ignored       = "ignored"
+		failed        = "failed"
+		queued        = "queued"
+		invalid       = "invalid"
 	)
 	for _, tc := range []struct {
 		name, event, body, fault string
@@ -43,7 +44,7 @@ func TestDeliveryContract(t *testing.T) {
 		{"invalid signature before parsing", push, "{", "signature", 401, "invalid signature\n", "", nil},
 		{"malformed", push, "{", "", 400, "the payload is not JSON\n", invalid, nil},
 		{"unknown event malformed", "custom", "{", "", 400, "the payload is not JSON\n", invalid, nil},
-		{"ping", "ping", "{}", "", 204, "", ignored, nil},
+		{ping, ping, "{}", "", 204, "", ignored, nil},
 		{"self push", push, `{"ref":"refs/heads/main",` + repo + `,` + bot + `}`, "", 202, "", queued, []string{app}},
 		{"missing default branch", push, `{"ref":"refs/heads/","repository":{"full_name":"example-org/app"}}`, "", 204, "", ignored, nil},
 		{"no issue sender", issues, issueEdit(`{}`, appActor), "", 204, "", ignored, nil},
@@ -53,11 +54,11 @@ func TestDeliveryContract(t *testing.T) {
 		{"dashboard closed", issues, strings.Replace(issueEdit(humanActor, appActor), "edited", "closed", 1), "", 204, "", ignored, nil},
 		{"missing resolver", issues, issueEdit(humanActor, appActor), "resolver", 503, unavailable, failed, nil},
 		{"invalid bot id", pr, prDelivery("closed", humanActor), "id", 503, unavailable, failed, nil},
-		{"lookup failed", pr, prDelivery("edited", humanActor), "lookup", 503, unavailable, failed, nil},
+		{"lookup failed", pr, prDelivery("edited", humanActor), lookupFailure, 503, unavailable, failed, nil},
 		{"no pr sender", pr, prDelivery("closed", `{}`), "", 204, "", ignored, nil},
 		{"pr title", pr, strings.Replace(prDelivery("edited", humanActor), "body", "title", 1), "", 204, "", ignored, nil},
 		{"pr opened", pr, prDelivery("opened", humanActor), "", 204, "", ignored, nil},
-		{"filtered before lookup", pr, strings.Replace(prDelivery("edited", humanActor), app, "mallory/app", 1), "lookup", 204, "", ignored, nil},
+		{"filtered before lookup", pr, strings.Replace(prDelivery("edited", humanActor), app, "mallory/app", 1), lookupFailure, 204, "", ignored, nil},
 		{"closed by human", pr, prDelivery("closed", humanActor), "", 202, "", queued, []string{app}},
 		{"missing installation", installationEvent, `{"action":"created"}`, "", 400, missingID, invalid, nil},
 		{"explicit empty list", installationEvent, `{"action":"created",` + installed + `,"repositories":[]}`, "", 204, "", ignored, nil},
@@ -83,7 +84,7 @@ func TestDeliveryContract(t *testing.T) {
 					t.Error("unbounded identity lookup")
 				}
 				switch tc.fault {
-				case "lookup":
+				case lookupFailure:
 					return 0, io.ErrUnexpectedEOF
 				case "id":
 					return 0, nil
@@ -93,7 +94,7 @@ func TestDeliveryContract(t *testing.T) {
 			if tc.fault == "resolver" {
 				options.AppBotID = nil
 			}
-			h := newHandler(secret, filter.New([]string{ownerGlob}, true), func(_ context.Context, name string) error {
+			h := newHandler(filter.New([]string{ownerGlob}, true), func(_ context.Context, name string) error {
 				attempts = append(attempts, name)
 				if tc.fault == "stop" {
 					cancel()
@@ -151,13 +152,13 @@ func TestBodyFailures(t *testing.T) {
 	}{
 		{"deadline", 503, "cannot set payload read deadline\n"},
 		{"timeout", 503, "timed out reading the payload\n"},
-		{"read", 400, "cannot read the payload\n"},
+		{"read error", 400, "cannot read the payload\n"},
 		{"limit", 413, "payload too large\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			m := metrics.New(prometheus.NewRegistry())
-			h := newHandler(secret, filter.New(nil, true), nil, m, nil, github.Webhook{})
+			h := newHandler(filter.New(nil, true), nil, m, nil, github.Webhook{})
 			r := signedRequest(t.Context(), push, "{}")
 			w := httptest.NewRecorder()
 			var writer http.ResponseWriter = w
