@@ -15,6 +15,9 @@ const pageSize = 100
 // suspended. It may return repositories from successful pages together with an error.
 func (c *Client) Repositories(ctx context.Context) ([]Repository, error) {
 	ids, listErr := c.installationIDs(ctx)
+	if isRateLimited(listErr) {
+		return nil, listErr
+	}
 	var repos []Repository
 	errs := []error{listErr}
 	for _, id := range ids {
@@ -22,6 +25,9 @@ func (c *Client) Repositories(ctx context.Context) ([]Repository, error) {
 		repos = append(repos, found...)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("installation %d: %w", id, err))
+			if isRateLimited(err) {
+				break
+			}
 		}
 	}
 	return repos, errors.Join(errs...)

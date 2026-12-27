@@ -118,6 +118,66 @@ func TestRepositoriesRetainsSuccessfulPages(t *testing.T) {
 	}
 }
 
+func TestRepositoriesStopsAfterRateLimit(t *testing.T) {
+	t.Parallel()
+	_, text := newKey(t)
+	tests := []struct {
+		name          string
+		status        int
+		retryAfter    string
+		remaining     string
+		message       string
+		wantContinued bool
+	}{
+		{name: "secondary limit", status: http.StatusForbidden, retryAfter: "120"},
+		{name: "secondary limit without retry-after", status: http.StatusForbidden, message: "You have exceeded a secondary rate limit"},
+		{name: "primary limit", status: http.StatusForbidden, remaining: "0"},
+		{name: "too many requests", status: http.StatusTooManyRequests},
+		{name: "plain forbidden", status: http.StatusForbidden, wantContinued: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /app/installations", func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprint(w, `[{"id":7},{"id":8}]`)
+			})
+			mux.HandleFunc("POST /app/installations/7/access_tokens", func(w http.ResponseWriter, _ *http.Request) {
+				if tt.retryAfter != "" {
+					w.Header().Set("Retry-After", tt.retryAfter)
+				}
+				if tt.remaining != "" {
+					w.Header().Set("X-RateLimit-Remaining", tt.remaining)
+				}
+				http.Error(w, tt.message, tt.status)
+			})
+			mux.HandleFunc("POST /app/installations/8/access_tokens", func(w http.ResponseWriter, _ *http.Request) {
+				if !tt.wantContinued {
+					t.Error("minted another token while rate limited")
+				}
+				fmt.Fprint(w, `{"token":"second-installation-token"}`)
+			})
+			mux.HandleFunc("GET /installation/repositories", func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprint(w, `{"repositories":[{"id":59,"full_name":"example-org/mallory"}]}`)
+			})
+			srv := httptest.NewServer(mux)
+			t.Cleanup(srv.Close)
+			c, err := github.New(srv.URL, 42, text, srv.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			repos, err := c.Repositories(t.Context())
+			if (len(repos) == 1) != tt.wantContinued {
+				t.Errorf("repositories = %+v, continued = %t", repos, tt.wantContinued)
+			}
+			var status *github.StatusError
+			if !errors.As(err, &status) || status.Status != tt.status || status.RetryAfter != tt.retryAfter {
+				t.Errorf("got %v, want status %d with Retry-After %q", err, tt.status, tt.retryAfter)
+			}
+		})
+	}
+}
+
 type transportFunc func(*http.Request) (*http.Response, error)
 
 func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

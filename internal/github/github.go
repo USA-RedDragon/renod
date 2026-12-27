@@ -40,14 +40,21 @@ var (
 
 // StatusError is an unexpected HTTP status from the API.
 type StatusError struct {
-	Method string
-	Path   string
-	Status int
-	Body   string
+	Method     string
+	Path       string
+	Status     int
+	Body       string
+	RetryAfter string
+	limited    bool
 }
 
 func (e *StatusError) Error() string {
 	return fmt.Sprintf("%s %s: status %d: %s", e.Method, e.Path, e.Status, e.Body)
+}
+
+func isRateLimited(err error) bool {
+	var status *StatusError
+	return errors.As(err, &status) && status.limited
 }
 
 // Repository is a repository as the API and webhook payloads describe it.
@@ -163,7 +170,10 @@ func (c *Client) do(ctx context.Context, method, target, token string, in, out a
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		text, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
-		return nil, &StatusError{Method: method, Path: path, Status: resp.StatusCode, Body: string(text)}
+		status := &StatusError{Method: method, Path: path, Status: resp.StatusCode, Body: string(text), RetryAfter: resp.Header.Get("Retry-After")}
+		status.limited = resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden &&
+			(status.RetryAfter != "" || resp.Header.Get("X-RateLimit-Remaining") == "0" || strings.Contains(strings.ToLower(status.Body), "secondary rate limit")))
+		return nil, status
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 		return nil, fmt.Errorf("decode %s %s: %w", method, path, err)
