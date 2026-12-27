@@ -61,6 +61,8 @@ func selectProvider(ctx context.Context, cfg *config.Config, manual bool, m prov
 		return forgeProvider(cfg, manual, cfg.Forgejo, forgejo.Protocol(), m)
 	case config.ProviderGitHub:
 		return githubProvider(cfg, manual, m)
+	case config.ProviderGitLab:
+		return gitLabProvider(cfg, manual)
 	default:
 		return nil, config.ErrInvalidProvider
 	}

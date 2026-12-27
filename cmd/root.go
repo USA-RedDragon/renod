@@ -178,15 +178,9 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	hook := webhook.NewWithTimeout(p.decoder, enqueueFor(q, queue.TriggerWebhook), m, p.timeout)
 	var bound atomic.Bool
-	srv := server.New(cfg.HTTP.Bind, cfg.HTTP.Port, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !bound.Load() {
-			http.Error(w, "queue not ready", http.StatusServiceUnavailable)
-			return
-		}
-		hook.ServeHTTP(w, r)
-	}), registry, func(ctx context.Context) error {
+	hook := readyWebhook(p, enqueueFor(q, queue.TriggerWebhook), m, bound.Load)
+	srv := server.New(cfg.HTTP.Bind, cfg.HTTP.Port, hook, registry, func(ctx context.Context) error {
 		if !bound.Load() {
 			return errors.New("queue not ready")
 		}
@@ -225,6 +219,20 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 	}
 	slog.Info("Stopped")
 	return errors.Join(err, bindErr)
+}
+
+func readyWebhook(p *provider, enqueue webhook.EnqueueFunc, m *metrics.Metrics, ready func() bool) http.Handler {
+	if p.decoder == nil {
+		return http.NotFoundHandler()
+	}
+	hook := webhook.NewWithTimeout(p.decoder, enqueue, m, p.timeout)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !ready() {
+			http.Error(w, "queue not ready", http.StatusServiceUnavailable)
+			return
+		}
+		hook.ServeHTTP(w, r)
+	})
 }
 
 func (q *jobQueue) awaitBinding(ctx context.Context) error {
