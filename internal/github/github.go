@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -75,6 +76,8 @@ type Client struct {
 	key              *rsa.PrivateKey
 	http             *http.Client
 	installationHTTP *http.Client
+	botID            atomic.Int64
+	botLookup        chan struct{}
 
 	revokeMu sync.Mutex
 	pending  map[string]time.Time
@@ -109,6 +112,7 @@ func New(endpoint string, appID int64, privateKey string, client *http.Client) (
 		key:              key,
 		http:             &clientCopy,
 		installationHTTP: &installationHTTP,
+		botLookup:        make(chan struct{}, 1),
 		pending:          make(map[string]time.Time),
 	}, nil
 }
