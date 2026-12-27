@@ -32,8 +32,8 @@ const (
 	repo              = `"repository":{"full_name":"example-org/app","default_branch":"main"}`
 	push              = "push"
 	issues            = "issues"
-	human             = `"sender":{"type":"User"}`
-	bot               = `"sender":{"type":"Bot"}`
+	human             = `"sender":` + humanActor
+	bot               = `"sender":` + appActor
 )
 
 func sign(key, body string) string {
@@ -60,7 +60,7 @@ func deliver(t *testing.T, event, body, signature string, enqueueErr error) (int
 		return []github.Repository{
 			{ID: 1, FullName: repoA}, {ID: 2, FullName: "mallory/b"}, {ID: 3, FullName: "example-org/c"},
 		}, nil
-	})
+	}, webhook.Options{AppBotID: func(context.Context, int64) (int64, error) { return appUserID, nil }})
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, webhookPath, strings.NewReader(body))
 	r.Header.Set(eventHeader, event)
 	if signature != "" {
@@ -117,7 +117,7 @@ func TestEvents(t *testing.T) {
 	t.Parallel()
 	const (
 		bodyChange  = `"changes":{"body":{"from":"old"}}`
-		dashboard   = `"issue":{"user":{"type":"Bot"}}`
+		dashboard   = `"issue":{"user":` + appActor + `}`
 		pushMain    = `"ref":"refs/heads/main"`
 		edited      = `"action":"edited"`
 		pullRequest = "pull_request"
@@ -172,7 +172,7 @@ func TestUnknownEventMetricsCardinality(t *testing.T) {
 	t.Parallel()
 	const body = `{"zen":"example"}`
 	m := metrics.New(prometheus.NewRegistry())
-	h := webhook.New(secret, filter.New(nil, true), nil, m, nil)
+	h := webhook.New(secret, filter.New(nil, true), nil, m, nil, webhook.Options{})
 	for _, event := range []string{"example_event", "another_example_event"} {
 		r := signedRequest(t.Context(), event, body)
 		w := httptest.NewRecorder()

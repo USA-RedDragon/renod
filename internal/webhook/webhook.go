@@ -20,7 +20,10 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 )
 
-const deliveryTimeout = 7 * time.Second
+const (
+	deliveryTimeout  = 7 * time.Second
+	appLookupTimeout = 4 * time.Second
+)
 
 const (
 	// GitHub caps payloads at 25 MB.
@@ -45,6 +48,12 @@ const (
 // EnqueueFunc queues a run for the repository with the given owner/name.
 type EnqueueFunc func(ctx context.Context, fullName string) error
 
+// Options configures actor filtering on issue and pull request deliveries.
+type Options struct {
+	AppBotID   func(context.Context, int64) (int64, error)
+	IgnoreBots bool
+}
+
 // Handler is the webhook endpoint.
 type Handler struct {
 	list    func(context.Context, int64) ([]github.Repository, error)
@@ -52,14 +61,16 @@ type Handler struct {
 	filter  *filter.Filter
 	enqueue EnqueueFunc
 	metrics *metrics.Metrics
+	options Options
 }
 
 // New returns a handler that accepts deliveries signed with secret.
-func New(secret string, f *filter.Filter, enqueue EnqueueFunc, m *metrics.Metrics, list func(context.Context, int64) ([]github.Repository, error)) *Handler {
-	return &Handler{secret: []byte(secret), filter: f, enqueue: enqueue, metrics: m, list: list}
+func New(secret string, f *filter.Filter, enqueue EnqueueFunc, m *metrics.Metrics, list func(context.Context, int64) ([]github.Repository, error), options Options) *Handler {
+	return &Handler{secret: []byte(secret), filter: f, enqueue: enqueue, metrics: m, list: list, options: options}
 }
 
 type user struct {
+	ID   int64  `json:"id"`
 	Type string `json:"type"`
 }
 
@@ -101,23 +112,20 @@ func (h *Handler) verify(body []byte, header string) bool {
 	return hmac.Equal(got, mac.Sum(nil))
 }
 
-// targets returns the repositories that a delivery asks to run on. Renovate
-// edits its own issues and pull requests during a run, so edits by bots are
-// skipped: they would start another run each time.
+// targets returns candidate repositories before filter and actor checks.
 func targets(event string, p *payload) []github.Repository {
 	repo := []github.Repository{p.Repository}
-	human := p.Sender.Type != botType
 	switch event {
 	case eventPush:
 		if !p.Deleted && p.Repository.DefaultBranch != "" && p.Ref == "refs/heads/"+p.Repository.DefaultBranch {
 			return repo
 		}
 	case eventIssues:
-		if p.Action == "edited" && human && p.Changes.Body != nil && p.Issue.User.Type == botType {
+		if p.Action == "edited" && p.Changes.Body != nil && p.Issue.User.ID > 0 && (p.Issue.User.Type == "" || p.Issue.User.Type == botType) {
 			return repo
 		}
 	case eventPull:
-		if !human || !strings.HasPrefix(p.PullRequest.Head.Ref, branchPrefix) {
+		if !strings.HasPrefix(p.PullRequest.Head.Ref, branchPrefix) {
 			return nil
 		}
 		if p.Action == "closed" || (p.Action == "edited" && p.Changes.Body != nil) {
@@ -217,7 +225,38 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if len(repos) > 0 && (event == eventIssues || event == eventPull) {
+		allowed, err := h.editAllowed(ctx, event, &p)
+		if err != nil {
+			slog.WarnContext(ctx, "Cannot classify webhook edit without the GitHub App bot ID", "event", event, "installation", p.Installation.ID, "error", err)
+			count(resultFailed)
+			http.Error(w, "GitHub App bot identity unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if !allowed {
+			repos = nil
+		}
+	}
 	h.enqueueAll(ctx, w, event, repos, count)
+}
+
+func (h *Handler) editAllowed(ctx context.Context, event string, p *payload) (bool, error) {
+	if p.Sender.ID <= 0 || !h.filter.Match(p.Repository) || (h.options.IgnoreBots && p.Sender.Type == botType) {
+		return false, nil
+	}
+	if h.options.AppBotID == nil {
+		return false, errors.New("no App bot identity resolver")
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, appLookupTimeout)
+	defer cancel()
+	id, err := h.options.AppBotID(lookupCtx, p.Installation.ID)
+	if err != nil {
+		return false, err
+	}
+	if id <= 0 {
+		return false, errors.New("invalid App bot user ID")
+	}
+	return p.Sender.ID != id && (event != eventIssues || p.Issue.User.ID == id), nil
 }
 
 func (h *Handler) loadInstallation(ctx context.Context, w http.ResponseWriter, id int64, repos []github.Repository, count func(string)) ([]github.Repository, bool) {

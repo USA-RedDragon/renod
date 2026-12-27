@@ -45,7 +45,7 @@ func TestDeliveryBodyDeadline(t *testing.T) {
 			}
 			return 0, os.ErrDeadlineExceeded
 		}))
-		h := webhook.New(secret, filter.New(nil, true), nil, metrics.New(prometheus.NewRegistry()), nil)
+		h := webhook.New(secret, filter.New(nil, true), nil, metrics.New(prometheus.NewRegistry()), nil, webhook.Options{})
 		h.ServeHTTP(w, r)
 		if w.Code != http.StatusServiceUnavailable {
 			t.Errorf("status %d, want %d for a timed-out body", w.Code, http.StatusServiceUnavailable)
@@ -70,7 +70,7 @@ func TestDeliveryDeadline(t *testing.T) {
 			}
 		}, metrics.New(prometheus.NewRegistry()), func(context.Context, int64) ([]github.Repository, error) {
 			return []github.Repository{{ID: 1, FullName: repoA}, {ID: 2, FullName: "example-org/b"}}, nil
-		})
+		}, webhook.Options{})
 		r := signedRequest(t.Context(), "installation_repositories", body)
 		w := httptest.NewRecorder()
 		start := time.Now()

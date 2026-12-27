@@ -31,12 +31,16 @@ Point the GitHub App at `POST /webhook` and set `github.webhook-secret` to its w
 | Event | When |
 | --- | --- |
 | `push` | To the default branch |
-| `issues` | A person edits the text of an issue that a bot opened, such as a checkbox in the Dependency Dashboard |
-| `pull_request` | A person closes a pull request of a `renovate/` branch, or edits its text |
+| `issues` | Someone other than this GitHub App edits the body of an issue opened by this App, such as checking a box in the Dependency Dashboard |
+| `pull_request` | Someone other than this GitHub App closes a pull request of a `renovate/` branch or edits its body |
 | `installation` | The App is installed |
 | `installation_repositories` | Repositories are added to the App |
 
-Edits by bots are ignored, because Renovate edits its own issues and pull requests during a run.
+The server always ignores `issues` and `pull_request` events sent by its own GitHub App so Renovate cannot trigger itself. Other bots can trigger runs by default. Set `github.ignore-bots` to `true` to ignore those bots for these two events too. This setting does not affect pushes, installation events, or which issue authors qualify.
+
+The server looks up its App’s bot account on the first qualifying delivery. If GitHub is unavailable before that lookup succeeds, qualifying issue and pull request deliveries get a 503 without queuing a run; the next qualifying delivery tries again. Pushes and installation events do not depend on this lookup.
+
+If Renovate adopts a dashboard opened by someone else with `ignorePrAuthor`, edits to that issue do not trigger a run.
 
 ## Job template
 

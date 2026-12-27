@@ -32,14 +32,14 @@ const (
 
 func TestInstallationWithoutOptionalRepositoryList(t *testing.T) {
 	t.Parallel()
-	const body = `{"action":"created",` + installed + `}`
+	const body = `{"action":"created","sender":` + otherBot + `,` + installed + `}`
 	var queued []string
 	h := webhook.New(secret, filter.New([]string{ownerGlob}, false), func(_ context.Context, name string) error {
 		queued = append(queued, name)
 		return nil
 	}, metrics.New(prometheus.NewRegistry()), func(context.Context, int64) ([]github.Repository, error) {
 		return []github.Repository{{ID: 1, FullName: applied}, {ID: 2, FullName: forked, Fork: true}}, nil
-	})
+	}, webhook.Options{IgnoreBots: true})
 	r := signedRequest(t.Context(), installationEvent, body)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
@@ -57,7 +57,7 @@ func TestInstallationMetadataError(t *testing.T) {
 		return nil
 	}, metrics.New(prometheus.NewRegistry()), func(context.Context, int64) ([]github.Repository, error) {
 		return []github.Repository{{ID: 1, FullName: applied}}, errors.New("metadata unavailable")
-	})
+	}, webhook.Options{IgnoreBots: true})
 	r := signedRequest(t.Context(), "installation_repositories", body)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
@@ -73,8 +73,8 @@ func TestInstallationFiltersCurrentRepositoryMetadata(t *testing.T) {
 		event string
 		body  string
 	}{
-		{installationEvent, `{"action":"created",` + installed + `,"repositories":` + stubs + `}`},
-		{"installation_repositories", `{"action":"added",` + installed + `,"repositories_added":` + stubs + `}`},
+		{installationEvent, `{"action":"created","sender":` + otherBot + `,` + installed + `,"repositories":` + stubs + `}`},
+		{"installation_repositories", `{"action":"added","sender":` + otherBot + `,` + installed + `,"repositories_added":` + stubs + `}`},
 	} {
 		t.Run(tc.event, func(t *testing.T) {
 			t.Parallel()
@@ -92,7 +92,7 @@ func TestInstallationFiltersCurrentRepositoryMetadata(t *testing.T) {
 					{ID: 5, FullName: addedName}, {ID: 6, FullName: "mallory/moved"},
 					{ID: 8, FullName: "example-org/unrelated"},
 				}, nil
-			})
+			}, webhook.Options{IgnoreBots: true})
 			r := signedRequest(t.Context(), tc.event, tc.body)
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, r)
