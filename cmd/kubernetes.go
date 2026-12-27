@@ -44,7 +44,7 @@ func newKubernetesClients(config *rest.Config, m *metrics.Metrics) (kubernetesCl
 	if err != nil {
 		return kubernetesClients{}, fmt.Errorf("failed to create the Lease client: %w", err)
 	}
-	cursor, err := coordinationclient.NewForConfigAndClient(&cfg, httpClient)
+	cursor, err := coordinationclient.NewForConfigAndClient(observeKubernetesThrottle(cfg, throttle), httpClient)
 	if err != nil {
 		return kubernetesClients{}, fmt.Errorf("failed to create the start cursor client: %w", err)
 	}

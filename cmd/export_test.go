@@ -6,6 +6,7 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/job"
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs/github"
+	coordinationclient "k8s.io/client-go/kubernetes/typed/coordination/v1"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/flowcontrol"
 )
@@ -18,6 +19,11 @@ func KubernetesLimiters(config *rest.Config, m *metrics.Metrics) (jobs, watch, s
 	return clients.jobs.RESTClient().GetRateLimiter(), clients.watch.RESTClient().GetRateLimiter(),
 		clients.secrets.RESTClient().GetRateLimiter(), clients.leases.RESTClient().GetRateLimiter(),
 		clients.cursor.RESTClient().GetRateLimiter(), nil
+}
+
+func KubernetesCursorClient(config *rest.Config, m *metrics.Metrics) (coordinationclient.CoordinationV1Interface, error) {
+	clients, err := newKubernetesClients(config, m)
+	return clients.cursor, err
 }
 
 func RunTerm(ctx context.Context, q *job.Controller, gh *github.Client, scheduled func(context.Context)) {
