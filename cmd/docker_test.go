@@ -12,7 +12,7 @@ import (
 func TestOfflineDockerQueue(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	env := map[string]string{"JOBS_RUNNER": "docker", "JOBS_STATE_DIR": filepath.Join(dir, "queue"), "JOBS_TEMPLATE": "job.yaml", "JOBS_DOCKER_NETWORK": "example-net", "JOBS_DOCKER_IMAGE": "sha256:" + strings.Repeat("a", 64), "JOBS_DOCKER_SOCKET": filepath.Join(dir, "missing")}
+	env := map[string]string{"JOBS_RUNNER": "docker", "JOBS_STATE_DIR": filepath.Join(dir, "queue"), "JOBS_DOCKER_NETWORK": "example-net", "JOBS_DOCKER_IMAGE": "sha256:" + strings.Repeat("a", 64), "JOBS_DOCKER_SOCKET": filepath.Join(dir, "missing")}
 	for _, want := range []string{"queued", "already queued"} {
 		root := command(t, "http://127.0.0.1:1", env, "run", fixtureRepo)
 		var out bytes.Buffer
