@@ -2,6 +2,7 @@ package kubernetes
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/USA-RedDragon/renovate-server/internal/job"
@@ -107,6 +108,12 @@ func (q *Runner) fenceLegacy(ctx context.Context) error {
 
 func (q *Runner) fence(ctx context.Context, j *batchv1.Job) error {
 	for attempt := 0; ; attempt++ {
+		if err := q.checkJob(j); err != nil {
+			if errors.Is(err, errMalformed) {
+				return nil
+			}
+			return fmt.Errorf("fence Job %s: %w", j.Name, err)
+		}
 		if state, _ := jobState(j); state != stateQueued {
 			return nil
 		}

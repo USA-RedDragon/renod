@@ -1,0 +1,87 @@
+package kubernetes_test
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/USA-RedDragon/renovate-server/internal/job"
+	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	batchv1 "k8s.io/api/batch/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	clienttesting "k8s.io/client-go/testing"
+)
+
+const cursorLease = "renovate-server-start"
+
+func boundFence(t *testing.T) *env {
+	t.Helper()
+	e := newFenceEnv(t, 1)
+	r, err := e.bound(testPlatform(), "1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.runner = r
+	e.queue = job.New(r, e.tokens, 1, e.metrics)
+	e.term(1)
+	e.enqueue(damagedRepo, queue.TriggerSchedule, queue.Queued)
+	return e
+}
+
+func TestDamagedFence(t *testing.T) {
+	t.Parallel()
+	for name, term := range map[string]int32{"pending": 2, "legacy": 3} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := boundFence(t)
+			ctx := t.Context()
+			runs, err := e.runner.List(ctx)
+			if err != nil || len(runs) != 1 {
+				t.Fatal(err)
+			}
+			leases := e.client.CoordinationV1().Leases(namespace)
+			cursor, err := leases.Get(ctx, cursorLease, metav1.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cursor.Annotations["renovate-server/pending-job"] = runs[0].Name
+			cursor.Annotations["renovate-server/pending-uid"] = runs[0].ID
+			if _, err = leases.Update(ctx, cursor, metav1.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			damaged := e.damage(func(j *batchv1.Job) { j.Spec.Template.Spec.Containers = nil })
+			e.client.PrependReactor("patch", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+				if a.(clienttesting.PatchAction).GetName() == damaged {
+					return true, nil, errors.New("cannot patch malformed job")
+				}
+				return false, nil, nil
+			})
+			e.enqueue(rollingRepo, queue.TriggerManual, queue.Queued)
+			e.term(term)
+			e.reconcile()
+			if e.running(rollingRepo) != 1 || e.running(damagedRepo) != 0 || len(e.tokens.minted) != 1 {
+				t.Fatal("damaged waiting job interfered with dispatch")
+			}
+		})
+	}
+}
+
+func TestDamagedHandover(t *testing.T) {
+	t.Parallel()
+	e := boundFence(t)
+	e.reconcile()
+	e.damage(func(j *batchv1.Job) { j.Spec.Template.Spec.Containers = nil })
+	e.enqueue(rollingRepo, queue.TriggerManual, queue.Queued)
+	e.term(2)
+	e.reconcile()
+	e.term(4)
+	e.reconcile()
+	if e.running(rollingRepo) != 0 || e.running(damagedRepo) != 1 || len(e.tokens.minted) != 1 {
+		t.Fatal("lost occupied slot")
+	}
+	e.finish(damagedRepo, batchv1.JobComplete)
+	e.reconcile()
+	if e.running(rollingRepo) != 1 || len(e.tokens.revoked) != 0 {
+		t.Fatal("damaged job cleanup or slot leak")
+	}
+}
