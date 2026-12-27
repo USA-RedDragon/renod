@@ -14,7 +14,7 @@ Each run is a Job made from a manifest you supply. A waiting run is a suspended 
 
 ## Rolling updates
 
-Run two replicas behind a Service. Use a Deployment with `strategy.type: RollingUpdate`, `maxUnavailable: 0`, `maxSurge: 1` and `terminationGracePeriodSeconds: 45` on the pod. Probe `/healthz` for liveness and `/readyz` for readiness. Apply the [Role](role.example.yaml) before upgrading. When migrating from a version without leader election, stop the old dispatcher before starting the first new one.
+Run two replicas behind a Service. Use a Deployment with `strategy.type: RollingUpdate`, `maxUnavailable: 0`, `maxSurge: 1` and `terminationGracePeriodSeconds: 45` on the pod. Probe `/healthz` for liveness and `/readyz` for readiness.
 
 Every replica accepts webhooks. Only the holder of the `renovate-server` Lease in the Jobs namespace starts and settles Jobs and runs scheduled sweeps. The server creates the Lease automatically. `renovate_server_leader` is 1 on the leader; other replicas report zero for the leader, queued and running gauges. On loss of leadership the replica stops its workers and rejoins the election without interrupting webhooks.
 
