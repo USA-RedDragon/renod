@@ -106,6 +106,17 @@ func TestBodyBudget(t *testing.T) {
 		if n := reads.Load(); n != 9 {
 			t.Errorf("%d simultaneous readers; want one large and eight normal", n)
 		}
+		for _, headers := range [][]string{nil, {"sha256=bad"}, {sign(secret, bodyPush), sign(secret, bodyPush)}} {
+			r := signedRequest(t.Context(), push, bodyPush)
+			r.Header[signatureHeader] = headers
+			r.ContentLength = deliveryLimit
+			w := httptest.NewRecorder()
+			go h.ServeHTTP(w, r)
+			synctest.Wait()
+			if w.Code != http.StatusUnauthorized {
+				t.Errorf("invalid signature waited for a slot: status %d", w.Code)
+			}
+		}
 		cancel()
 		synctest.Wait()
 		if second.Code != http.StatusServiceUnavailable {
@@ -120,6 +131,39 @@ func TestBodyBudget(t *testing.T) {
 		synctest.Wait()
 		if first.Code != http.StatusServiceUnavailable || reads.Load() != 9 {
 			t.Errorf("expired reader: status %d, reads %d", first.Code, reads.Load())
+		}
+	})
+}
+
+func TestLargeSlotFreeDuringLookup(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		started := make(chan struct{})
+		release := make(chan struct{})
+		h := newHandler(filter.New([]string{ownerGlob}, true), func(context.Context, string) error { return nil }, metrics.New(prometheus.NewRegistry()), func(context.Context, int64) ([]github.Repository, error) {
+			close(started)
+			<-release
+			return []github.Repository{{ID: 1, FullName: app}}, nil
+		}, github.Webhook{})
+		padding := strings.Repeat(" ", 512<<10)
+		lookup := httptest.NewRecorder()
+		go h.ServeHTTP(lookup, signedRequest(t.Context(), installationEvent, `{"action":"created",`+installed+`}`+padding))
+		synctest.Wait()
+		select {
+		case <-started:
+		default:
+			t.Fatal("installation lookup did not start")
+		}
+		other := httptest.NewRecorder()
+		go h.ServeHTTP(other, signedRequest(t.Context(), push, bodyPush+padding))
+		synctest.Wait()
+		if other.Code != http.StatusAccepted {
+			t.Errorf("large push blocked by lookup: status %d", other.Code)
+		}
+		close(release)
+		synctest.Wait()
+		if lookup.Code != http.StatusAccepted {
+			t.Errorf("installation delivery: status %d", lookup.Code)
 		}
 	})
 }
