@@ -2,7 +2,8 @@ cmd/root.go	88	59
 cmd/run.go	14	10
 internal/config/config.go	19	19
 internal/filter/filter.go	11	11
-internal/github/github.go	91	71
+internal/github/app.go	42	36
+internal/github/github.go	91	72
 internal/github/repositories.go	76	63
 internal/github/revoke.go	36	35
 internal/leader/leader.go	36	35
@@ -15,5 +16,5 @@ internal/queue/token.go	41	37
 internal/queue/watch.go	26	24
 internal/server/server.go	42	40
 internal/sweep/sweep.go	26	25
-internal/webhook/webhook.go	112	103
+internal/webhook/webhook.go	132	121
 main.go	17	0
