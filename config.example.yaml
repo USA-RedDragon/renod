@@ -7,8 +7,18 @@ http:
   bind: "[::]"
   # Port to listen on (1-65535)
   port: 8080
-# Version control provider
+# Version control provider: github or gitea
 provider: "github"
+# Gitea bot account
+gitea:
+  # HTTPS instance root, including any subpath, without /api/v1 (required when selected)
+  # endpoint: ""
+  # Dedicated bot access token (required when selected)
+  # token: "(secret)"
+  # Native JSON webhook signing secret (required when selected)
+  # webhook-secret: "(secret)"
+  # Optional path to a PEM CA bundle for the server's API requests
+  # ca-file: ""
 # GitHub App configuration
 github:
   # Absolute HTTP(S) GitHub REST API URL without credentials, query or fragment

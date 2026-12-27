@@ -26,6 +26,13 @@ type hTTPShadow struct {
 	Port *uint16 `json:"port" toml:"port" yaml:"port"`
 }
 
+type forgeShadow struct {
+	Endpoint      *string `json:"endpoint"       toml:"endpoint"       yaml:"endpoint"`
+	Token         *string `json:"token"          toml:"token"          yaml:"token"`
+	WebhookSecret *string `json:"webhook-secret" toml:"webhook-secret" yaml:"webhook-secret"`
+	CAFile        *string `json:"ca-file"        toml:"ca-file"        yaml:"ca-file"`
+}
+
 type gitHubShadow struct {
 	Endpoint      *string `json:"endpoint"       toml:"endpoint"       yaml:"endpoint"`
 	AppID         *int64  `json:"app-id"         toml:"app-id"         yaml:"app-id"`
@@ -53,6 +60,7 @@ type configShadow struct {
 	LogLevel     *string           `json:"log-level"    toml:"log-level"    yaml:"log-level"`
 	HTTP         *hTTPShadow       `json:"http"         toml:"http"         yaml:"http"`
 	Provider     *string           `json:"provider"     toml:"provider"     yaml:"provider"`
+	Gitea        *forgeShadow      `json:"gitea"        toml:"gitea"        yaml:"gitea"`
 	GitHub       *gitHubShadow     `json:"github"       toml:"github"       yaml:"github"`
 	Repositories *[]string         `json:"repositories" toml:"repositories" yaml:"repositories"`
 	Forks        *bool             `json:"forks"        toml:"forks"        yaml:"forks"`
@@ -126,6 +134,24 @@ func (s *configShadow) applyTo(cfg *Config, _ string, set configulator.SetOrigin
 	if s.Provider != nil {
 		cfg.Provider = *s.Provider
 		set("provider", configulator.LayerFile, file)
+	}
+	if s.Gitea != nil {
+		if s.Gitea.Endpoint != nil {
+			cfg.Gitea.Endpoint = *s.Gitea.Endpoint
+			set("gitea.endpoint", configulator.LayerFile, file)
+		}
+		if s.Gitea.Token != nil {
+			cfg.Gitea.Token = *s.Gitea.Token
+			set("gitea.token", configulator.LayerFile, file)
+		}
+		if s.Gitea.WebhookSecret != nil {
+			cfg.Gitea.WebhookSecret = *s.Gitea.WebhookSecret
+			set("gitea.webhook-secret", configulator.LayerFile, file)
+		}
+		if s.Gitea.CAFile != nil {
+			cfg.Gitea.CAFile = *s.Gitea.CAFile
+			set("gitea.ca-file", configulator.LayerFile, file)
+		}
 	}
 	if s.GitHub != nil {
 		if s.GitHub.Endpoint != nil {
@@ -222,6 +248,22 @@ func configApplyEnv(cfg *Config, ec configulator.EnvContext, set configulator.Se
 	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "provider"); ok {
 		cfg.Provider = v
 		set("provider", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "gitea", "endpoint"); ok {
+		cfg.Gitea.Endpoint = v
+		set("gitea.endpoint", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "gitea", "token"); ok {
+		cfg.Gitea.Token = v
+		set("gitea.token", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "gitea", "webhook-secret"); ok {
+		cfg.Gitea.WebhookSecret = v
+		set("gitea.webhook-secret", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "gitea", "ca-file"); ok {
+		cfg.Gitea.CAFile = v
+		set("gitea.ca-file", configulator.LayerEnv, n)
 	}
 	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "github", "endpoint"); ok {
 		cfg.GitHub.Endpoint = v
@@ -347,6 +389,10 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 		"http" + o.Separator + "bind",
 		"http" + o.Separator + "port",
 		"provider",
+		"gitea" + o.Separator + "endpoint",
+		"gitea" + o.Separator + "token",
+		"gitea" + o.Separator + "webhook-secret",
+		"gitea" + o.Separator + "ca-file",
 		"github" + o.Separator + "endpoint",
 		"github" + o.Separator + "app-id",
 		"github" + o.Separator + "private-key",
@@ -378,20 +424,24 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 	fs.String(names[0], "info", "Logging level for the application. One of debug, info, warn, or error")
 	fs.String(names[1], "[::]", "Address to listen on. The default, [::], listens on all interfaces")
 	fs.Uint16(names[2], 8080, "Port to listen on (1-65535)")
-	fs.String(names[3], "github", "Version control provider")
-	fs.String(names[4], "https://api.github.com", "Absolute HTTP(S) GitHub REST API URL without credentials, query or fragment")
-	fs.Int64(names[5], 0, "GitHub App ID (required for github)")
-	fs.String(names[6], "", "GitHub App private key in PEM form (required for github)")
-	fs.String(names[7], "", "Secret that GitHub signs webhook deliveries with (required for github)")
-	fs.Bool(names[8], false, "Ignore issue and pull request webhook events sent by other bots")
-	fs.StringSlice(names[9], nil, "At least one repository glob, such as example-org/*. Matching ignores case")
-	fs.Bool(names[10], true, "Run on repositories that are forks")
-	fs.Bool(names[11], true, "Queue every repository at startup and then once per interval")
-	fs.Duration(names[12], time.Duration(int64(3600000000000)), "Time between sweeps")
-	fs.String(names[13], "job.yaml", "Path of the Kubernetes Job manifest that each run is made from")
-	fs.Var(impl.NewInt(2), names[14], "Number of Renovate Jobs that run at the same time")
-	fs.String(names[15], "", "Namespace of the Jobs. Defaults to the namespace of the pod")
-	fs.String(names[16], "", "Path of a kubeconfig file. Defaults to the service account of the pod")
+	fs.String(names[3], "github", "Version control provider: github or gitea")
+	fs.String(names[4], "", "HTTPS instance root, including any subpath, without /api/v1 (required when selected)")
+	fs.String(names[5], "", "Dedicated bot access token (required when selected)")
+	fs.String(names[6], "", "Native JSON webhook signing secret (required when selected)")
+	fs.String(names[7], "", "Optional path to a PEM CA bundle for the server's API requests")
+	fs.String(names[8], "https://api.github.com", "Absolute HTTP(S) GitHub REST API URL without credentials, query or fragment")
+	fs.Int64(names[9], 0, "GitHub App ID (required for github)")
+	fs.String(names[10], "", "GitHub App private key in PEM form (required for github)")
+	fs.String(names[11], "", "Secret that GitHub signs webhook deliveries with (required for github)")
+	fs.Bool(names[12], false, "Ignore issue and pull request webhook events sent by other bots")
+	fs.StringSlice(names[13], nil, "At least one repository glob, such as example-org/*. Matching ignores case")
+	fs.Bool(names[14], true, "Run on repositories that are forks")
+	fs.Bool(names[15], true, "Queue every repository at startup and then once per interval")
+	fs.Duration(names[16], time.Duration(int64(3600000000000)), "Time between sweeps")
+	fs.String(names[17], "job.yaml", "Path of the Kubernetes Job manifest that each run is made from")
+	fs.Var(impl.NewInt(2), names[18], "Number of Renovate Jobs that run at the same time")
+	fs.String(names[19], "", "Namespace of the Jobs. Defaults to the namespace of the pod")
+	fs.String(names[20], "", "Path of a kubeconfig file. Defaults to the service account of the pod")
 	return nil
 }
 
@@ -443,6 +493,54 @@ func configApplyPFlags(cfg *Config, fs *pflag.FlagSet, o *cpflag.Options, _ stri
 		}
 		cfg.Provider = v
 		set("provider", configulator.LayerCLI, "--"+n)
+	}
+	if n := "gitea" + o.Separator + "endpoint"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "gitea.endpoint",
+				Source: "--" + n,
+			}
+		}
+		cfg.Gitea.Endpoint = v
+		set("gitea.endpoint", configulator.LayerCLI, "--"+n)
+	}
+	if n := "gitea" + o.Separator + "token"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "gitea.token",
+				Source: "--" + n,
+			}
+		}
+		cfg.Gitea.Token = v
+		set("gitea.token", configulator.LayerCLI, "--"+n)
+	}
+	if n := "gitea" + o.Separator + "webhook-secret"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "gitea.webhook-secret",
+				Source: "--" + n,
+			}
+		}
+		cfg.Gitea.WebhookSecret = v
+		set("gitea.webhook-secret", configulator.LayerCLI, "--"+n)
+	}
+	if n := "gitea" + o.Separator + "ca-file"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "gitea.ca-file",
+				Source: "--" + n,
+			}
+		}
+		cfg.Gitea.CAFile = v
+		set("gitea.ca-file", configulator.LayerCLI, "--"+n)
 	}
 	if n := "github" + o.Separator + "endpoint"; fs.Changed(n) {
 		v, err := fs.GetString(n)
@@ -665,6 +763,25 @@ func (s *configShadow) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 			default:
 				return configJSONError("provider", v, fmt.Errorf("expected a string, got %v", v.Kind()))
 			}
+		case "gitea":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginObject {
+					return configJSONError("gitea", open, fmt.Errorf("expected an object, got %v", open.Kind()))
+				}
+				var sub forgeShadow
+				if err := sub.decodeJSON(dec, "gitea"); err != nil {
+					return err
+				}
+				s.Gitea = &sub
+			}
 		case "github":
 			if dec.PeekKind() == jsontext.KindNull {
 				if _, err := dec.ReadToken(); err != nil {
@@ -841,6 +958,99 @@ func (s *hTTPShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
 				s.Port = &num
 			default:
 				return configJSONError(path+".port", v, fmt.Errorf("expected a number, got %v", v.Kind()))
+			}
+		default:
+			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
+				return &configulator.UnknownKeyError{Path: path + "." + configQuoteKey(key)}
+			}
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// decodeJSON decodes the members of an object whose opening brace has
+// been read. path is the object's dotted path.
+func (s *forgeShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if tok.Kind() == jsontext.KindEndObject {
+			return nil
+		}
+		switch key := tok.String(); key {
+		case "endpoint":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.Endpoint = &str
+			default:
+				return configJSONError(path+".endpoint", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		case "token":
+			if err := func() error {
+				v, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				switch v.Kind() {
+				case jsontext.KindNull:
+				case jsontext.KindString:
+					str := v.String()
+					s.Token = &str
+				default:
+					return configJSONError(path+".token", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+				}
+				return nil
+			}(); err != nil {
+				return &configulator.ParseError{
+					Err:   errors.New("invalid value"),
+					Path:  path + ".token",
+					Value: "(redacted)",
+				}
+			}
+		case "webhook-secret":
+			if err := func() error {
+				v, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				switch v.Kind() {
+				case jsontext.KindNull:
+				case jsontext.KindString:
+					str := v.String()
+					s.WebhookSecret = &str
+				default:
+					return configJSONError(path+".webhook-secret", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+				}
+				return nil
+			}(); err != nil {
+				return &configulator.ParseError{
+					Err:   errors.New("invalid value"),
+					Path:  path + ".webhook-secret",
+					Value: "(redacted)",
+				}
+			}
+		case "ca-file":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.CAFile = &str
+			default:
+				return configJSONError(path+".ca-file", v, fmt.Errorf("expected a string, got %v", v.Kind()))
 			}
 		default:
 			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
@@ -1137,6 +1347,10 @@ func (c Config) PrintConfig() string {
 	fmt.Fprintf(&b, "http.bind = %v\n", c.HTTP.Bind)
 	fmt.Fprintf(&b, "http.port = %v\n", c.HTTP.Port)
 	fmt.Fprintf(&b, "provider = %v\n", c.Provider)
+	fmt.Fprintf(&b, "gitea.endpoint = %v\n", c.Gitea.Endpoint)
+	b.WriteString("gitea.token = (redacted)\n")
+	b.WriteString("gitea.webhook-secret = (redacted)\n")
+	fmt.Fprintf(&b, "gitea.ca-file = %v\n", c.Gitea.CAFile)
 	fmt.Fprintf(&b, "github.endpoint = %v\n", c.GitHub.Endpoint)
 	fmt.Fprintf(&b, "github.app-id = %v\n", c.GitHub.AppID)
 	b.WriteString("github.private-key = (redacted)\n")

@@ -18,6 +18,7 @@ import (
 type LogLevel string
 
 const (
+	ProviderGitea           = "gitea"
 	ProviderGitHub          = "github"
 	appIDPath               = "github.app-id"
 	LogLevelDebug  LogLevel = "debug"
@@ -30,7 +31,8 @@ const (
 type Config struct {
 	LogLevel     LogLevel   `name:"log-level" description:"Logging level for the application. One of debug, info, warn, or error" default:"info"`
 	HTTP         HTTP       `name:"http" description:"HTTP server configuration"`
-	Provider     string     `name:"provider" default:"github" description:"Version control provider"`
+	Provider     string     `name:"provider" default:"github" description:"Version control provider: github or gitea"`
+	Gitea        Forge      `name:"gitea" description:"Gitea bot account"`
 	GitHub       GitHub     `name:"github" description:"GitHub App configuration"`
 	Repositories []string   `name:"repositories" description:"At least one repository glob, such as example-org/*. Matching ignores case" required:"true"`
 	Forks        bool       `name:"forks" description:"Run on repositories that are forks" default:"true"`
@@ -113,8 +115,11 @@ func (c Config) Validate() error {
 	}
 	return nil
 }
+
 func (c Config) validateProvider() error {
 	switch c.Provider {
+	case ProviderGitea:
+		return c.Gitea.validate(c.Provider)
 	case ProviderGitHub:
 		return c.GitHub.validate()
 	default:
@@ -141,4 +146,34 @@ func (g GitHub) validate() error {
 		return ErrInvalidEndpoint
 	}
 	return nil
+}
+
+// Forge holds credentials and the instance root of a dedicated bot account.
+type Forge struct {
+	Endpoint      string `name:"endpoint" description:"HTTPS instance root, including any subpath, without /api/v1 (required when selected)"`
+	Token         string `name:"token" secret:"true" description:"Dedicated bot access token (required when selected)"`
+	WebhookSecret string `name:"webhook-secret" secret:"true" description:"Native JSON webhook signing secret (required when selected)"`
+	CAFile        string `name:"ca-file" description:"Optional path to a PEM CA bundle for the server's API requests"`
+}
+
+func (f Forge) validate(provider string) error {
+	if strings.TrimSpace(f.Token) == "" {
+		return &configulator.RequiredError{Path: provider + ".token"}
+	}
+	if strings.TrimSpace(f.WebhookSecret) == "" {
+		return &configulator.RequiredError{Path: provider + ".webhook-secret"}
+	}
+	u, err := url.Parse(f.Endpoint)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(f.Endpoint, "?#%\\") || !cleanRoot(u.Path) {
+		return fmt.Errorf("%s.endpoint must be an HTTPS instance root without credentials, query, fragment or API suffix", provider)
+	}
+	return nil
+}
+
+func cleanRoot(root string) bool {
+	if root == "" || root == "/" {
+		return true
+	}
+	root = strings.TrimSuffix(root, "/")
+	return root == path.Clean(root) && !strings.HasSuffix(root, "/api/v1")
 }
