@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"sync"
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
@@ -63,7 +62,7 @@ type Queue struct {
 	wake        chan struct{}
 
 	// mu serializes the decisions about which Jobs of a repository exist.
-	mu sync.Mutex
+	mu chan struct{}
 
 	// retryAt is used only by Reconcile.
 	retryAt map[types.UID]time.Time
@@ -79,6 +78,7 @@ func New(client kubernetes.Interface, namespace string, template *Template, toke
 		concurrency: concurrency,
 		metrics:     m,
 		wake:        make(chan struct{}, 1),
+		mu:          make(chan struct{}, 1),
 		retryAt:     map[types.UID]time.Time{},
 	}
 }
@@ -130,13 +130,30 @@ func (q *Queue) annotate(ctx context.Context, name, key, value string) error {
 	return q.patch(ctx, name, map[string]any{"metadata": map[string]any{"annotations": map[string]string{key: value}}})
 }
 
+func (q *Queue) lock(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case q.mu <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			q.unlock()
+			return err
+		}
+		return nil
+	}
+}
+
+func (q *Queue) unlock() { <-q.mu }
+
 // Enqueue queues a run for the repository unless one is waiting already.
 func (q *Queue) Enqueue(ctx context.Context, repository string, trigger Trigger) (Outcome, error) {
 	if !validRepository(repository) {
 		return "", fmt.Errorf("%w: %q", ErrInvalidRepository, repository)
 	}
-	q.mu.Lock()
-	defer q.mu.Unlock()
+	if err := q.lock(ctx); err != nil {
+		return "", err
+	}
+	defer q.unlock()
 	outcome, err := q.enqueueLocked(ctx, repository, trigger)
 	if err != nil {
 		return "", err

@@ -15,8 +15,10 @@ const annotationOn = "true"
 // settle handles a finished Job once: it queues the requested rerun, deletes
 // the token and counts the result.
 func (q *Queue) settle(ctx context.Context, name string) error {
-	q.mu.Lock()
-	defer q.mu.Unlock()
+	if err := q.lock(ctx); err != nil {
+		return err
+	}
+	defer q.unlock()
 	job, err := q.jobs.Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return nil
