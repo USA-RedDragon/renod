@@ -61,6 +61,19 @@ If GitHub is unavailable, the server keeps the Secret and retries revocation onc
 
 The `renovate-server-revocations` Secret holds unused tokens that the server could not revoke. The leader checks it on election and every 15 seconds. If a replica cannot record a failed revocation because the Secret is damaged or full, it pauses new runs until it can save or revoke the token. Repair a damaged Secret without discarding live entries. Delete it only while the server is stopped and the record is empty or **every entry** is over an hour old. The age of the Secret itself does not tell you when a token was added.
 
+## Queue identity and migration
+
+Use one provider, endpoint and bot account per namespace. The server records that identity in the immutable `renovate-server-provider` Secret. It contains no credentials. Rotating the same account’s key or token does not change its identity. The server stays unready and rejects webhooks while it retries temporary Kubernetes errors. A mismatched identity stops startup.
+
+For the first upgrade, keep the original GitHub App ID and API endpoint on every replica. Only GitHub can adopt unlabelled Jobs and Secrets from the previous release. Those records do not identify their App ID; check your settings before the upgrade. Do not roll a GitHub-only binary into a namespace used by another provider.
+
+Prefer a fresh namespace when changing App, account or endpoint. To reuse one:
+
+1. Disable incoming webhooks, manual requests and scheduled runs. Leave the old server running until all waiting runs, active runs, reruns and credential cleanup finish. Remove any retained, settled Job history before switching.
+2. Check that `renovate-server-revocations` is absent or its `pending.json` is `[]`. Do not print the record: it may contain live tokens. Stop all replicas, then recheck the queue and record. If there is still work, restart the old server to finish it.
+3. Delete the empty revocation Secret if present, then delete `renovate-server-provider`. Draining alone does not remove the binding.
+4. Start the new server, check readiness, then enable its webhooks and schedule. For mirrored repositories, enable writes on only one forge.
+
 ## Permissions
 
 The server reads token Secrets by name to revoke tokens even after a restart. This Role lets it read any Secret by name in its namespace, so use a dedicated namespace:
@@ -83,6 +96,8 @@ rules:
     verbs: [create, get, update, delete]
 ```
 <!-- /docgen:code -->
+
+The server needs the verbs shown above. The `run` command needs `list`, `create` and `patch` on Jobs and `get` on `renovate-server-provider`. Run the server first. Only GitHub can initialize an unbound namespace from `run`; that also needs `get` on `renovate-server-revocations` and `create` on Secrets. Prefer a pre-bound namespace to granting the CLI those additional permissions.
 
 ## Manual runs
 
