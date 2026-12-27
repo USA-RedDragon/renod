@@ -148,3 +148,20 @@ func TestHandoverDuringSettle(t *testing.T) {
 		t.Fatal("old pass replayed rerun after handover")
 	}
 }
+
+func TestCanceledLeaderDoesNotStart(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 1)
+	e.enqueue(recoveryRepo, queue.TriggerManual, queue.Queued)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client := &interleavingClient{e.client, e.client.BatchV1(), e.client.BatchV1().Jobs(namespace), cancel}
+	old := queue.New(client, namespace, nil, e.tokens, 1, e.metrics)
+	if err := old.Reconcile(ctx); !errors.Is(err, context.Canceled) || len(e.tokens.minted) != 0 {
+		t.Fatalf("leader canceled after list: err=%v, minted=%d", err, len(e.tokens.minted))
+	}
+	e.reconcile()
+	if e.running(recoveryRepo) != 1 {
+		t.Error("successor failed to start job")
+	}
+}

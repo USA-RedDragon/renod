@@ -21,6 +21,9 @@ const startBackoff = time.Minute
 func (q *Queue) start(ctx context.Context, job *batchv1.Job) error {
 	repository := job.Annotations[annotationRepository]
 	token, err := q.tokens.RepositoryToken(ctx, repository)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if errors.Is(err, github.ErrNotInstalled) {
 		slog.Warn("Dropped a run: the GitHub App cannot access the repository", "repository", repository)
 		policy := metav1.DeletePropagationBackground
@@ -74,6 +77,9 @@ func compareQueued(a, b *batchv1.Job) int {
 // Reconcile settles finished Jobs and starts waiting ones up to the
 // concurrency limit. It must not run concurrently with itself.
 func (q *Queue) Reconcile(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	jobs, err := q.list(ctx, "")
 	if err != nil {
 		return err
@@ -81,6 +87,9 @@ func (q *Queue) Reconcile(ctx context.Context) error {
 	var errs []error
 	settled := false
 	for i := range jobs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if s, _ := jobState(&jobs[i]); s == stateFinished && jobs[i].Annotations[annotationSettled] == "" {
 			errs = append(errs, q.settle(ctx, jobs[i].Name))
 			settled = true
@@ -120,6 +129,9 @@ func (q *Queue) Reconcile(ctx context.Context) error {
 	slices.SortStableFunc(queued, compareQueued)
 	left := len(queued)
 	for _, job := range queued {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if count >= q.concurrency {
 			break
 		}
@@ -143,7 +155,7 @@ func (q *Queue) Reconcile(ctx context.Context) error {
 	}
 	q.metrics.Queued.Set(float64(left))
 	q.metrics.Running.Set(float64(count))
-	return errors.Join(errs...)
+	return errors.Join(append(errs, ctx.Err())...)
 }
 
 // Run reconciles once per interval and after each Enqueue until ctx ends.
