@@ -8,6 +8,7 @@ import (
 
 	"github.com/USA-RedDragon/renovate-server/internal/config"
 	"github.com/USA-RedDragon/renovate-server/internal/job"
+	"github.com/USA-RedDragon/renovate-server/internal/job/docker"
 	"github.com/USA-RedDragon/renovate-server/internal/job/host"
 	"github.com/USA-RedDragon/renovate-server/internal/job/host/runner"
 	"github.com/USA-RedDragon/renovate-server/internal/job/local"
@@ -15,6 +16,10 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/vcs/github"
 	"github.com/spf13/cobra"
 )
+
+func newContainerCommand() *cobra.Command {
+	return &cobra.Command{Use: docker.WorkerCommand, Hidden: true, Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error { return docker.Worker() }}
+}
 
 func newSupervisorCommand() *cobra.Command {
 	return &cobra.Command{Use: local.Supervisor, Hidden: true, Args: cobra.ExactArgs(3), RunE: func(_ *cobra.Command, args []string) error { return local.Supervise(args) }}
@@ -62,11 +67,11 @@ func bindInstallation(ctx context.Context, store *host.Store, app config.GitHub)
 	})
 }
 
-func newLocalQueue(ctx context.Context, cfg *config.Config, tokens *github.Client, m *metrics.Metrics) (*jobQueue, error) {
+func newHostQueue(ctx context.Context, cfg *config.Config, tokens *github.Client, m *metrics.Metrics) (*jobQueue, error) {
 	jobs := cfg.Jobs
-	store, err := host.Open(ctx, jobs.StateDir, config.RunnerLocal)
+	store, err := host.Open(ctx, jobs.StateDir, jobs.Runner)
 	if err != nil {
-		return nil, fmt.Errorf("open local queue (requires Linux or macOS and a private local directory): %w", err)
+		return nil, fmt.Errorf("open host queue (requires Linux or macOS and a private local directory): %w", err)
 	}
 	if err := bindInstallation(ctx, store, cfg.GitHub); err != nil {
 		return nil, err
@@ -76,6 +81,16 @@ func newLocalQueue(ctx context.Context, cfg *config.Config, tokens *github.Clien
 		platform.Deadline = *jobs.Deadline
 	}
 	spec := runner.Spec{Concurrency: jobs.Concurrency, Platform: platform, Command: jobs.Command, Config: jobs.WorkerConfig, Env: jobs.Env, Retention: jobs.Retention}
-	backend := runner.New(store, spec, tokens, local.Launch(jobs.StateDir))
-	return &jobQueue{Controller: job.New(backend, tokens, jobs.Concurrency, m), lead: func(ctx context.Context, work func(context.Context)) { store.Lead(ctx, m, work) }, checkAPI: store.Check}, nil
+	var backend job.Runner
+	check := store.Check
+	if jobs.Runner == config.RunnerDocker {
+		containers, err := docker.New(store, jobs.StateDir, spec, jobs.Docker, tokens)
+		if err != nil {
+			return nil, err
+		}
+		backend, check = containers, containers.Check
+	} else {
+		backend = runner.New(store, spec, tokens, local.Launch(jobs.StateDir))
+	}
+	return &jobQueue{Controller: job.New(backend, tokens, jobs.Concurrency, m), lead: func(ctx context.Context, work func(context.Context)) { store.Lead(ctx, m, work) }, checkAPI: check}, nil
 }

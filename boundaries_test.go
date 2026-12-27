@@ -33,10 +33,12 @@ func forbidden(p packageInfo, dep string) bool {
 	dep, _, _ = strings.Cut(dep, " [")
 	const host = job + "/host"
 	const local = job + "/local"
-	if dep == job+"/runnertest" && p.ForTest != "" && (path == local || path == kube) {
+	const docker = job + "/docker"
+	hostBackend := path == docker || path == local
+	if dep == job+"/runnertest" && p.ForTest != "" && (hostBackend || path == kube) {
 		return false
 	}
-	if dep == host && (path == host+"/runner" || path == local) || dep == host+"/runner" && path == local {
+	if dep == host && (path == host+"/runner" || hostBackend) || dep == host+"/runner" && hostBackend {
 		return false
 	}
 	if path == dep {
@@ -97,7 +99,7 @@ func TestPackageBoundaries(t *testing.T) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(out))
 	const provider = vcs + "/github"
-	controls := []string{provider, kube, kube + "/leader", job + "/host", job + "/host/runner", job + "/local"}
+	controls := []string{provider, kube, kube + "/leader", job + "/host", job + "/host/runner", job + "/local", job + "/docker"}
 	var direct, transitive bool
 	for dec.More() {
 		var p packageInfo
