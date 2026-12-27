@@ -56,9 +56,8 @@ type Schedule struct {
 
 // Jobs is the configuration of the Renovate Jobs.
 type Jobs struct {
-	Template     string        `name:"template" description:"Path of the Kubernetes Job manifest that each run is made from" default:"job.yaml"`
-	Concurrency  int           `name:"concurrency" description:"Number of Renovate Jobs that run at the same time" default:"2"`
-	PollInterval time.Duration `name:"poll-interval" description:"Time between checks for finished Jobs" default:"10s"`
+	Template    string `name:"template" description:"Path of the Kubernetes Job manifest that each run is made from" default:"job.yaml"`
+	Concurrency int    `name:"concurrency" description:"Number of Renovate Jobs that run at the same time" default:"2"`
 }
 
 // Kubernetes is the configuration of the Kubernetes client.
@@ -76,7 +75,6 @@ var (
 	ErrInvalidRepositories = errors.New("repositories has an invalid glob")
 	ErrInvalidInterval     = errors.New("schedule.interval must be at least one minute")
 	ErrInvalidConcurrency  = errors.New("jobs.concurrency must be at least 1")
-	ErrInvalidPollInterval = errors.New("jobs.poll-interval must be at least one second")
 )
 
 // Validate checks the values that struct tags cannot.
@@ -110,9 +108,6 @@ func (c Config) Validate() error {
 	}
 	if c.Jobs.Concurrency < 1 {
 		return ErrInvalidConcurrency
-	}
-	if c.Jobs.PollInterval < time.Second {
-		return ErrInvalidPollInterval
 	}
 	return nil
 }

@@ -39,9 +39,8 @@ type scheduleShadow struct {
 }
 
 type jobsShadow struct {
-	Template     *string        `json:"template"      toml:"template"      yaml:"template"`
-	Concurrency  *int           `json:"concurrency"   toml:"concurrency"   yaml:"concurrency"`
-	PollInterval *impl.Duration `json:"poll-interval" toml:"poll-interval" yaml:"poll-interval"`
+	Template    *string `json:"template"    toml:"template"    yaml:"template"`
+	Concurrency *int    `json:"concurrency" toml:"concurrency" yaml:"concurrency"`
 }
 
 type kubernetesShadow struct {
@@ -89,8 +88,6 @@ func configApplyDefaults(cfg *Config, _ string, set configulator.SetOrigin) erro
 	set("jobs.template", configulator.LayerDefault, "default tag")
 	cfg.Jobs.Concurrency = 2
 	set("jobs.concurrency", configulator.LayerDefault, "default tag")
-	cfg.Jobs.PollInterval = time.Duration(int64(10000000000))
-	set("jobs.poll-interval", configulator.LayerDefault, "default tag")
 	return nil
 }
 
@@ -171,17 +168,6 @@ func (s *configShadow) applyTo(cfg *Config, _ string, set configulator.SetOrigin
 		if s.Jobs.Concurrency != nil {
 			cfg.Jobs.Concurrency = *s.Jobs.Concurrency
 			set("jobs.concurrency", configulator.LayerFile, file)
-		}
-		if s.Jobs.PollInterval != nil {
-			v, ok := s.Jobs.PollInterval.Value()
-			if !ok {
-				return &configulator.OpaqueSpellingError{
-					Hint: "\"30s\"",
-					Path: "jobs.poll-interval",
-				}
-			}
-			cfg.Jobs.PollInterval = v
-			set("jobs.poll-interval", configulator.LayerFile, file)
 		}
 	}
 	if s.Kubernetes != nil {
@@ -305,19 +291,6 @@ func configApplyEnv(cfg *Config, ec configulator.EnvContext, set configulator.Se
 		cfg.Jobs.Concurrency = int(p)
 		set("jobs.concurrency", configulator.LayerEnv, n)
 	}
-	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "jobs", "poll-interval"); ok {
-		d, err := time.ParseDuration(v)
-		if err != nil {
-			return &configulator.ParseError{
-				Err:    err,
-				Path:   "jobs.poll-interval",
-				Source: n,
-				Value:  v,
-			}
-		}
-		cfg.Jobs.PollInterval = d
-		set("jobs.poll-interval", configulator.LayerEnv, n)
-	}
 	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "kubernetes", "namespace"); ok {
 		cfg.Kubernetes.Namespace = v
 		set("kubernetes.namespace", configulator.LayerEnv, n)
@@ -352,7 +325,6 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 		"schedule" + o.Separator + "interval",
 		"jobs" + o.Separator + "template",
 		"jobs" + o.Separator + "concurrency",
-		"jobs" + o.Separator + "poll-interval",
 		"kubernetes" + o.Separator + "namespace",
 		"kubernetes" + o.Separator + "kubeconfig",
 	}
@@ -383,9 +355,8 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 	fs.Duration(names[10], time.Duration(int64(900000000000)), "Time between sweeps")
 	fs.String(names[11], "job.yaml", "Path of the Kubernetes Job manifest that each run is made from")
 	fs.Var(impl.NewInt(2), names[12], "Number of Renovate Jobs that run at the same time")
-	fs.Duration(names[13], time.Duration(int64(10000000000)), "Time between checks for finished Jobs")
-	fs.String(names[14], "", "Namespace of the Jobs. Defaults to the namespace of the pod")
-	fs.String(names[15], "", "Path of a kubeconfig file. Defaults to the service account of the pod")
+	fs.String(names[13], "", "Namespace of the Jobs. Defaults to the namespace of the pod")
+	fs.String(names[14], "", "Path of a kubeconfig file. Defaults to the service account of the pod")
 	return nil
 }
 
@@ -545,18 +516,6 @@ func configApplyPFlags(cfg *Config, fs *pflag.FlagSet, o *cpflag.Options, _ stri
 		}
 		cfg.Jobs.Concurrency = v
 		set("jobs.concurrency", configulator.LayerCLI, "--"+n)
-	}
-	if n := "jobs" + o.Separator + "poll-interval"; fs.Changed(n) {
-		v, err := fs.GetDuration(n)
-		if err != nil {
-			return &configulator.ParseError{
-				Err:    err,
-				Path:   "jobs.poll-interval",
-				Source: "--" + n,
-			}
-		}
-		cfg.Jobs.PollInterval = v
-		set("jobs.poll-interval", configulator.LayerCLI, "--"+n)
 	}
 	if n := "kubernetes" + o.Separator + "namespace"; fs.Changed(n) {
 		v, err := fs.GetString(n)
@@ -1015,22 +974,6 @@ func (s *jobsShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
 			default:
 				return configJSONError(path+".concurrency", v, fmt.Errorf("expected a number, got %v", v.Kind()))
 			}
-		case "poll-interval":
-			v, err := dec.ReadToken()
-			if err != nil {
-				return err
-			}
-			switch v.Kind() {
-			case jsontext.KindNull:
-			case jsontext.KindString:
-				var slot impl.Duration
-				if err := slot.UnmarshalText([]byte(v.String())); err != nil {
-					return configJSONError(path+".poll-interval", v, err)
-				}
-				s.PollInterval = &slot
-			default:
-				return configJSONError(path+".poll-interval", v, fmt.Errorf("expected a text scalar (e.g. \"30s\"), got %v", v.Kind()))
-			}
 		default:
 			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
 				return &configulator.UnknownKeyError{Path: path + "." + configQuoteKey(key)}
@@ -1118,7 +1061,6 @@ func (c Config) PrintConfig() string {
 	fmt.Fprintf(&b, "schedule.interval = %v\n", c.Schedule.Interval)
 	fmt.Fprintf(&b, "jobs.template = %v\n", c.Jobs.Template)
 	fmt.Fprintf(&b, "jobs.concurrency = %v\n", c.Jobs.Concurrency)
-	fmt.Fprintf(&b, "jobs.poll-interval = %v\n", c.Jobs.PollInterval)
 	fmt.Fprintf(&b, "kubernetes.namespace = %v\n", c.Kubernetes.Namespace)
 	fmt.Fprintf(&b, "kubernetes.kubeconfig = %v\n", c.Kubernetes.Kubeconfig)
 	return b.String()

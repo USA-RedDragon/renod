@@ -68,7 +68,6 @@ func TestValidate(t *testing.T) {
 		{"REPOSITORIES", "example-org/[", config.ErrInvalidRepositories},
 		{"SCHEDULE_INTERVAL", "1s", config.ErrInvalidInterval},
 		{"JOBS_CONCURRENCY", "0", config.ErrInvalidConcurrency},
-		{"JOBS_POLL_INTERVAL", "1ms", config.ErrInvalidPollInterval},
 	}
 	for _, tt := range tests {
 		t.Run(tt.env, func(t *testing.T) {

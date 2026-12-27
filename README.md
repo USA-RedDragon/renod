@@ -118,7 +118,6 @@ Configuration is read from `config.yaml` in the working directory (or the file p
 | `schedule.interval`     | string         | `15m`                    | `SCHEDULE_INTERVAL`     | `--schedule.interval`     | Time between sweeps                                                                   |
 | `jobs.template`         | string         | `job.yaml`               | `JOBS_TEMPLATE`         | `--jobs.template`         | Path of the Kubernetes Job manifest that each run is made from                        |
 | `jobs.concurrency`      | integer        | `2`                      | `JOBS_CONCURRENCY`      | `--jobs.concurrency`      | Number of Renovate Jobs that run at the same time                                     |
-| `jobs.poll-interval`    | string         | `10s`                    | `JOBS_POLL_INTERVAL`    | `--jobs.poll-interval`    | Time between checks for finished Jobs                                                 |
 | `kubernetes.namespace`  | string         |                          | `KUBERNETES_NAMESPACE`  | `--kubernetes.namespace`  | Namespace of the Jobs. Defaults to the namespace of the pod                           |
 | `kubernetes.kubeconfig` | string         |                          | `KUBERNETES_KUBECONFIG` | `--kubernetes.kubeconfig` | Path of a kubeconfig file. Defaults to the service account of the pod                 |
 
