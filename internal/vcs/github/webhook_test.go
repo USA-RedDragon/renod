@@ -202,7 +202,7 @@ func TestErrors(t *testing.T) {
 }
 
 func newHandler(f *filter.Filter, enqueue webhook.EnqueueFunc, m *metrics.Metrics, list func(context.Context, int64) ([]github.Repository, error), options github.Webhook) *webhook.Handler {
-	options.Secret = secret
+	options.Secret = []byte(secret)
 	options.Filter = f
 	options.List = list
 	return webhook.New(&options, enqueue, m)

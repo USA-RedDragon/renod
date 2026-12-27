@@ -31,7 +31,7 @@ const (
 
 // Webhook authenticates and classifies GitHub App deliveries.
 type Webhook struct {
-	Secret     string
+	Secret     []byte
 	Filter     *filter.Filter
 	List       func(context.Context, int64) ([]Repository, error)
 	AppBotID   func(context.Context, int64) (int64, error)
@@ -97,7 +97,7 @@ func (h *Webhook) Preflight(headers http.Header) (vcs.Delivery, bool) {
 }
 
 func (d *delivery) Decode(body []byte) (string, error) {
-	mac := hmac.New(sha256.New, []byte(d.webhook.Secret))
+	mac := hmac.New(sha256.New, d.webhook.Secret)
 	mac.Write(body)
 	var digest [sha256.Size]byte
 	if !hmac.Equal(d.signature[:], mac.Sum(digest[:0])) {

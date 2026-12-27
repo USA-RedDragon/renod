@@ -172,7 +172,7 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 	}
 	f := filter.New(cfg.Repositories, cfg.Forks)
 	hook := webhook.New(&github.Webhook{
-		Secret: cfg.GitHub.WebhookSecret, Filter: f, List: gh.InstallationRepositories,
+		Secret: []byte(cfg.GitHub.WebhookSecret), Filter: f, List: gh.InstallationRepositories,
 		AppBotID: gh.AppBotID, IgnoreBots: cfg.GitHub.IgnoreBots,
 	}, enqueueFor(q, queue.TriggerWebhook), m)
 	srv := server.New(cfg.HTTP.Bind, cfg.HTTP.Port, hook, registry, q.checkAPI)

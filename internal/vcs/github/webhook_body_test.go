@@ -30,7 +30,7 @@ const (
 )
 
 func bodyHandler(m *metrics.Metrics) *webhook.Handler {
-	return webhook.New(&github.Webhook{Secret: secret, Filter: filter.New([]string{ownerGlob}, true)}, func(context.Context, string) error { return nil }, m)
+	return webhook.New(&github.Webhook{Secret: []byte(secret), Filter: filter.New([]string{ownerGlob}, true)}, func(context.Context, string) error { return nil }, m)
 }
 
 func TestRejectBeforeRead(t *testing.T) {
