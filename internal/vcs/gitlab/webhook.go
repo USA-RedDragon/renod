@@ -49,6 +49,7 @@ type payload struct {
 	} `json:"project"`
 	Attributes struct {
 		Action        string `json:"action"`
+		Type          string `json:"type"`
 		AuthorID      int64  `json:"author_id"`
 		ProjectID     int64  `json:"project_id"`
 		TargetID      int64  `json:"target_project_id"`
@@ -170,7 +171,7 @@ func (p *payload) triggers(event string) bool {
 	change := p.Changes.Description
 	edited := p.Attributes.Action == update && change.Previous.seen && change.Current.seen && change.Previous.text != change.Current.text
 	if event == issueEvent {
-		return edited && p.Attributes.AuthorID > 0
+		return edited && p.Attributes.AuthorID > 0 && (p.Attributes.Type == "" || p.Attributes.Type == "Issue")
 	}
 	return strings.HasPrefix(p.Attributes.SourceBranch, "renovate/") && (edited || p.Attributes.Action == "close" || p.Attributes.Action == "merge")
 }

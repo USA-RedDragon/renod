@@ -50,7 +50,7 @@ const pushPayload = `{
 const issuePayload = `{
   "object_kind":"issue","event_type":"issue","user":{"id":2},
   "project":{"id":1,"path_with_namespace":"example-org/team/library","default_branch":"main"},
-  "object_attributes":{"author_id":51,"project_id":1,"iid":23,"action":"update","title":"Dependency Dashboard"},
+  "object_attributes":{"author_id":51,"project_id":1,"iid":23,"action":"update","type":"Issue","title":"Dependency Dashboard"},
   "changes":{"description":{"previous":"old","current":"new"}}
 }`
 
@@ -76,6 +76,8 @@ func TestWebhookDocumentedEvents(t *testing.T) {
 		{"feature push", pushHook, replace(pushPayload, mainRef, featureRef), false},
 		{"branch deletion", pushHook, replace(pushPayload, `"checkout_sha":"da1560886d4f094c3e6c9ef40349f7d38b5d27d7"`, `"checkout_sha":null`), false},
 		{"issue body edit", issueHook, issuePayload, true},
+		{"bot authored native incident", issueHook, replace(issuePayload, `"type":"Issue"`, `"type":"Incident"`), false},
+		{"issue body edit without type", issueHook, replace(issuePayload, `"type":"Issue",`, ""), true},
 		{"issue edit by other bot", issueHook, replace(issuePayload, otherActor, `"user":{"id":4,"bot":true}`), true},
 		{"issue self edit", issueHook, replace(issuePayload, otherActor, selfActor), false},
 		{"issue not authored by worker", issueHook, replace(issuePayload, `"author_id":51`, `"author_id":52`), false},

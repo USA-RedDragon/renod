@@ -119,7 +119,7 @@ The server needs the verbs shown above. The `run` command needs `list`, `create`
 renovate-server run example-org/app
 ```
 
-This queues a run without acquiring the Lease, and the leader starts it. It reads the same configuration as the server, so run it in the server's container.
+This queues a run without acquiring the Lease, and the leader starts it. It reads the same configuration as the server, so run it in the server's container. For GitLab, `run` checks the local repository allowlist; the server verifies the worker's access before starting the Job.
 
 ## Endpoints
 
