@@ -148,7 +148,7 @@ Restart only the server process to keep runs alive; configure your service manag
 
 ## Docker runner
 
-Run the server and Docker Engine on the same Linux host. **Access to a rootful Docker socket is effectively root access to the host**, even if the socket is mounted read-only. Use a dedicated host and give the socket to the server, never to a worker. Podman compatibility is unverified.
+Run the server and Docker Engine on the same Linux host. **Access to a rootful Docker socket is effectively root access to the host**, even if the socket is mounted read-only. Use a dedicated host and give the socket to the server, never to a worker. For rootless Podman use the same `docker` runner and point `jobs.docker.socket` at the user's API socket (for example `/run/user/1000/podman/podman.sock`). That socket grants control as the Podman user. The engine must support Docker API v1.40. Tested with Docker 29.9.0 and rootless Podman 6.1.3 using a small probe image, not the Renovate image.
 
 Add this `jobs` section to your GitHub App and repository settings. Replace the image pin with one you have already loaded into that engine:
 
@@ -164,10 +164,14 @@ jobs:
     tmp-size: 2Gi
 ```
 
-1. Use a static Linux server binary built for the worker architecture (`CGO_ENABLED=0`). It also runs inside the worker, so the filesystem holding the helper must allow execution. The image must provide `renovate` or the absolute executable in `jobs.command`. The server never pulls images. Use a fully qualified digest pin or the complete local image ID (`sha256:` followed by 64 lowercase hex digits), not a tag alone. Check the reference with `docker image inspect` on the same engine.
+1. Use a static Linux server binary built for the worker architecture (`CGO_ENABLED=0`). It also runs inside the worker, so the filesystem holding the helper must allow execution. The image must provide `renovate` or the absolute executable in `jobs.command`. The image must not declare volumes or an active health check. The server never pulls images. Use a fully qualified digest pin or the complete local image ID (`sha256:` followed by 64 lowercase hex digits), not a tag alone. Check the reference with `docker image inspect` on the same engine.
 2. Give the server user a private persistent directory (`0700`) on local disk, without symlinks. It holds queue state and credentials. If the server runs in a container, bind the directory at **the same absolute path** inside and outside the container. Docker resolves bind sources on the daemon host. Use one directory and one engine per installation. For a rolling restart, share both between replicas and follow the local runner's proxy and locking instructions.
 3. Create the dedicated network before starting work. **A Docker network does not guarantee internet-only egress.** Enforce policy outside the server, with a firewall or egress gateway. Allow controlled DNS and public destinations; block peers, the host, metadata services, internal and link-local ranges, cluster networks and Tailscale. Test IPv4 and IPv6 from the worker network before enabling sweeps.
 4. Budget memory per concurrent worker. The writable tmpfs consumes part of the container's memory limit. Set `cpu-millis` and `pids-limit` under `jobs.docker` to cap CPU and process count. Keep secrets out of arguments, `jobs.env` and worker config. Treat worker logs as sensitive; external log stores can outlive `jobs.retention`.
+
+Workers run as `12021:0` with a read-only root, no capabilities, no new privileges, seccomp filtering and private scratch space. The server starts a waiting helper, records its container ID, claims the slot and only then delivers a repository token over a private read-only bind mount. The token is visible to worker code, not stored in engine metadata. The helper redacts the literal token from child output, not encoded or deliberately disguised copies. Use trusted images and review worker configuration.
+
+A replacement server adopts active containers. The helper enforces the deadline even without a leader. Keep a server running to revoke credentials and remove completed jobs. By default no history remains after cleanup. With `jobs.retention` set, read retained output with `docker logs` or `podman logs`; the job's private files are not retained with the logs. Do not restart containers by hand or switch storage behind the API socket. Podman identity uses the host name, storage driver and graph root because its compatibility ID changes between requests.
 
 `/readyz` checks the queue and the engine's API version, ping and identity. The runner checks the image and network at dispatch, not during readiness probes. If readiness passes but jobs fail to start, verify the exact image reference and `docker network inspect renovate-egress` on the configured engine.
 
