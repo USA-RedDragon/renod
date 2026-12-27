@@ -21,6 +21,11 @@ const (
 	releaseKey  = "pending.json"
 )
 
+type releaseEntry struct {
+	Value     string `json:"value"`
+	ExpiresBy string `json:"expires_by"`
+}
+
 // PendingReleases includes expired credentials until the next update.
 func (q *Runner) PendingReleases(ctx context.Context) ([]vcs.Credential, error) {
 	_, pending, err := q.readReleases(ctx)
@@ -42,7 +47,7 @@ func (q *Runner) readReleases(ctx context.Context) (*corev1.Secret, []vcs.Creden
 		return nil, nil, errors.New("unexpected revocation Secret state")
 	}
 	data := s.Data[releaseKey]
-	var entries []vcs.Credential
+	var entries []releaseEntry
 	if len(data) > corev1.MaxSecretSize || json.Unmarshal(data, &entries) != nil || entries == nil {
 		return nil, nil, errors.New("invalid revocation Secret")
 	}
@@ -50,12 +55,14 @@ func (q *Runner) readReleases(ctx context.Context) (*corev1.Secret, []vcs.Creden
 	if err != nil || !bytes.Equal(data, canonical) {
 		return nil, nil, errors.New("unexpected revocation data")
 	}
-	for _, c := range entries {
-		if _, err := releaseExpiry(c); err != nil {
+	pending := make([]vcs.Credential, len(entries))
+	for i, entry := range entries {
+		pending[i] = vcs.Credential{Value: entry.Value, ExpiresBy: entry.ExpiresBy}
+		if _, err := releaseExpiry(pending[i]); err != nil {
 			return nil, nil, err
 		}
 	}
-	return s, entries, nil
+	return s, pending, nil
 }
 
 func releaseExpiry(c vcs.Credential) (time.Time, error) {
@@ -93,7 +100,7 @@ func (q *Runner) updateReleases(ctx context.Context, add, remove []vcs.Credentia
 		}
 		seen[c] = true
 	}
-	next := make([]vcs.Credential, 0, len(entries))
+	next := make([]releaseEntry, 0, len(entries))
 	now := time.Now()
 	for _, c := range append(entries, add...) {
 		expires, err := releaseExpiry(c)
@@ -101,7 +108,7 @@ func (q *Runner) updateReleases(ctx context.Context, add, remove []vcs.Credentia
 			return err
 		}
 		if !seen[c] && expires.After(now) {
-			next = append(next, c)
+			next = append(next, releaseEntry{Value: c.Value, ExpiresBy: c.ExpiresBy})
 			seen[c] = true
 		}
 	}

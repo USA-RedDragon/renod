@@ -41,14 +41,17 @@ func TestPendingReleases(t *testing.T) {
 		secrets := client.CoreV1().Secrets(namespace)
 		q := kubernetes.New(nil, nil, secrets, nil, nil)
 		pending(t, q)
-		a := vcs.Credential{Value: "first", ExpiresBy: time.Now().Add(time.Second).Format(time.RFC3339Nano)}
-		b := vcs.Credential{Value: "second", ExpiresBy: time.Now().Add(time.Hour).Format(time.RFC3339Nano)}
+		a := vcs.Credential{Value: "first", ExpiresBy: time.Now().Add(time.Second).UTC().Format(time.RFC3339Nano)}
+		b := vcs.Credential{Value: "second", ExpiresBy: time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)}
 		if err := q.UpdateReleases(ctx, []vcs.Credential{a, b, b}, nil); err != nil {
 			t.Fatal(err)
 		}
 		s, err := secrets.Get(ctx, releaseName, metav1.GetOptions{})
 		if err != nil || len(s.OwnerReferences) != 0 {
 			t.Fatal("missing or owned Secret")
+		}
+		if got := string(s.Data["pending.json"]); got != `[{"value":"first","expires_by":"2000-01-01T00:00:01Z"},{"value":"second","expires_by":"2000-01-01T01:00:00Z"}]` {
+			t.Fatal("unexpected wire format")
 		}
 		time.Sleep(time.Second)
 		q = kubernetes.New(nil, nil, secrets, nil, nil)
@@ -144,8 +147,11 @@ func TestPendingInvalidSecret(t *testing.T) {
 		"extra data":  func(s *corev1.Secret) { s.Data["other"] = []byte(sensitiveRelease) },
 		"broken":      func(s *corev1.Secret) { s.Data[key] = []byte(sensitiveRelease) },
 		"null":        func(s *corev1.Secret) { s.Data[key] = []byte("null") },
-		"deadline":    func(s *corev1.Secret) { s.Data[key] = []byte(`[{"Value":"x","ExpiresBy":"private"}]`) },
-		"empty":       func(s *corev1.Secret) { s.Data[key] = []byte(`[{"Value":"","ExpiresBy":"2030-01-01T00:00:00Z"}]`) },
+		"unknown": func(s *corev1.Secret) {
+			s.Data[key] = []byte(`[{"value":"x","expires_by":"2100-01-01T00:00:00Z","future":1}]`)
+		},
+		"deadline": func(s *corev1.Secret) { s.Data[key] = []byte(`[{"value":"x","expires_by":"private"}]`) },
+		"empty":    func(s *corev1.Secret) { s.Data[key] = []byte(`[{"value":"","expires_by":"2030-01-01T00:00:00Z"}]`) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
