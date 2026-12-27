@@ -3,7 +3,6 @@ package runner
 import (
 	"context"
 	"os"
-
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/job"

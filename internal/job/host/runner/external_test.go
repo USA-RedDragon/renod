@@ -33,7 +33,7 @@ func TestExternalClaim(t *testing.T) {
 	observed := waiting(t, r)
 	spec.External = []byte(`"new"`)
 	r = runner.New(store, spec, new(issuer), launch)
-	_, _, err := r.Start(ctx, observed, vcs.Credential{Value: "marker"})
+	_, _, err := r.Start(ctx, observed, vcs.Credential{Value: "external-grant"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestExternalClaim(t *testing.T) {
 	calls := 0
 	publish := func(_ *os.Root, exec runner.Execution) error {
 		calls++
-		if exec.Credential.Value != "marker" || !exec.Deadline.Equal(deadline) {
+		if exec.Credential.Value != "external-grant" || !exec.Deadline.Equal(deadline) {
 			t.Fatal("wrong grant")
 		}
 		return nil
