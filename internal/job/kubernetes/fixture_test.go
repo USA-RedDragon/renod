@@ -24,7 +24,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
-	clientgo "k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	batchclient "k8s.io/client-go/kubernetes/typed/batch/v1"
 	clienttesting "k8s.io/client-go/testing"
@@ -129,8 +128,8 @@ func (v *versionedTracker) Update(gvr schema.GroupVersionResource, obj runtime.O
 
 func (f *fixture) backend(issuer runnertest.Issuer) *fixtureRunner {
 	source := &watchSource{JobInterface: f.client.BatchV1().Jobs(namespace)}
-	client := &launchClient{Interface: f.client, BatchV1Interface: f.client.BatchV1(), JobInterface: source, fixture: f}
-	return &fixtureRunner{Runner: kubernetes.New(client, namespace, source, f.template, issuer), source: source}
+	client := &launchClient{JobInterface: source, fixture: f}
+	return &fixtureRunner{Runner: kubernetes.New(client, source, f.client.CoreV1().Secrets(namespace), f.template, issuer), source: source}
 }
 
 func (f *fixture) Open(issuer runnertest.Issuer) job.Runner { return f.backend(issuer) }
@@ -226,14 +225,10 @@ func (f *fixture) HoldStart(entered chan<- struct{}, resume <-chan struct{}) {
 
 // Blocking a reactor would hold the fake client lock and prevent takeover.
 type launchClient struct {
-	clientgo.Interface
-	batchclient.BatchV1Interface
 	batchclient.JobInterface
 	fixture *fixture
 }
 
-func (c *launchClient) BatchV1() batchclient.BatchV1Interface { return c }
-func (c *launchClient) Jobs(string) batchclient.JobInterface  { return c }
 func (c *launchClient) Patch(ctx context.Context, name string, kind types.PatchType, data []byte, opts metav1.PatchOptions, resources ...string) (*batchv1.Job, error) {
 	var change batchv1.Job
 	if err := json.Unmarshal(data, &change); err != nil {
