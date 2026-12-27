@@ -20,7 +20,7 @@ type memory struct {
 	runs     []job.Run
 	attempts []string
 	failure  error
-	changed  func()
+	changed  func(job.Change)
 }
 
 func (m *memory) Enqueue(_ context.Context, repo string, trigger queue.Trigger, previous *job.Run) (queue.Outcome, error) {
@@ -96,7 +96,7 @@ func (m *memory) Settle(_ context.Context, r job.Run, pending bool) (bool, error
 	return false, nil
 }
 
-func (m *memory) Watch(ctx context.Context, changed func()) {
+func (m *memory) Watch(ctx context.Context, changed func(job.Change)) {
 	m.changed = changed
 	<-ctx.Done()
 }
@@ -139,13 +139,13 @@ func TestRunnerLoop(t *testing.T) {
 		synctest.Wait()
 		m.runs[1].State = queue.Finished
 		m.runs[1].PendingRerun = true
-		m.changed()
+		m.changed(job.Immediate)
 		synctest.Wait()
 		if !m.runs[1].Settled || !slices.Equal(m.attempts, []string{b, b, b}) {
 			t.Fatalf("completion: %+v %v", m.runs, m.attempts)
 		}
 		m.runs[2].State = queue.Finished
-		m.changed()
+		m.changed(job.Immediate)
 		synctest.Wait()
 		if !slices.Equal(m.attempts, []string{b, b, b, a}) {
 			t.Errorf("lost queued run: %v", m.attempts)

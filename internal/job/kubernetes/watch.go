@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 
+	"github.com/USA-RedDragon/renovate-server/internal/job"
 	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -20,15 +21,15 @@ func (*jobListWatch) IsWatchListSemanticsUnSupported() bool { return true }
 
 // The reflector only signals changes. Reconcile reads the authoritative
 // state, so there is no second copy of the queue to keep in sync.
-type jobChanges func()
+type jobChanges func(job.Change)
 
-func (c jobChanges) Add(any) error               { c(); return nil }
-func (c jobChanges) Update(any) error            { c(); return nil }
-func (c jobChanges) Delete(any) error            { c(); return nil }
-func (c jobChanges) Replace([]any, string) error { c(); return nil }
+func (c jobChanges) Add(any) error               { c(job.Immediate); return nil }
+func (c jobChanges) Update(any) error            { c(job.Immediate); return nil }
+func (c jobChanges) Delete(any) error            { c(job.Immediate); return nil }
+func (c jobChanges) Replace([]any, string) error { c(job.Immediate); return nil }
 func (jobChanges) Resync() error                 { return nil }
 
-func (q *Runner) Watch(ctx context.Context, changed func()) {
+func (q *Runner) Watch(ctx context.Context, changed func(job.Change)) {
 	// A reflector may return on cancellation before its asynchronous LIST
 	// has unwound. Join that request as well before giving up leadership.
 	listing := make(chan struct{}, 1)

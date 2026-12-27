@@ -146,7 +146,7 @@ func (q *Controller) dispatch(ctx context.Context, runs []Run) error {
 // Run watches managed runs for one leader term and reports each pass to done.
 func (q *Controller) Run(ctx context.Context, done func(error)) {
 	var workers sync.WaitGroup
-	workers.Go(func() { q.runner.Watch(ctx, q.signal) })
+	workers.Go(func() { q.runner.Watch(ctx, func(Change) { q.signal() }) })
 	defer workers.Wait()
 
 	for {

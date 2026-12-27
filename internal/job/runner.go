@@ -20,6 +20,16 @@ type Run struct {
 	Reference                       any
 }
 
+// Change describes why the runner woke the controller.
+type Change uint8
+
+const (
+	// Immediate requests reconciliation without waiting for arrivals to batch.
+	Immediate Change = iota
+	// Arrival reports a newly created waiting run.
+	Arrival
+)
+
 // Runner persists waiting runs across restarts. Enqueue must atomically apply
 // queue.Decide to the repository's current history and honor the predecessor
 // check: a rerun is due only if that run still exists and is not settled.
@@ -40,7 +50,10 @@ type Runner interface {
 	// Settle durably consumes a rerun even if cleanup remains pending. Only
 	// the first successful settlement returns true for completion accounting.
 	Settle(ctx context.Context, run Run, pending bool) (bool, error)
-	Watch(ctx context.Context, changed func())
+	// Watch may report Arrival only for a new waiting run. Report Immediate
+	// for all other changes, including promotions, relists, reconnects, and
+	// anything that cannot be classified.
+	Watch(ctx context.Context, changed func(Change))
 }
 
 // ErrStartUnknown stops further starts in this pass to preserve the limit.
