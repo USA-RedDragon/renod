@@ -2,7 +2,7 @@
 
 [![coverage](https://raw.githubusercontent.com/USA-RedDragon/renovate-server/main/.github/badges/coverage.svg)](https://github.com/USA-RedDragon/renovate-server/actions)
 
-Runs the [Renovate](https://github.com/renovatebot/renovate) CLI in Kubernetes Jobs for GitHub Apps (default), Gitea or Forgejo, on a timer and on signed webhooks.
+Runs the [Renovate](https://github.com/renovatebot/renovate) CLI in Kubernetes Jobs for GitHub Apps (default), Gitea, Forgejo or GitLab, on a timer and when the selected provider sends a webhook.
 
 ## How it works
 
@@ -10,7 +10,7 @@ Each run is a Job made from a manifest you supply. A waiting run is a suspended 
 
 - A repository has at most one waiting Job and one running Job. A webhook or manual request that arrives during a run queues another run after it.
 - Webhook and manual runs start before scheduled ones. Otherwise the oldest starts first.
-- On GitHub, each Job gets a token that can access only its own repository. When the Job finishes, the server revokes the token at GitHub and deletes its Kubernetes Secret.
+- On GitHub, each Job gets a repository-scoped token that the server revokes when the Job finishes. On Gitea, Forgejo and GitLab, each Job gets a copy of a shared token that is never revoked by the server. In all cases, the server deletes the per-Job Kubernetes Secret at cleanup.
 
 The leader watches for changes to managed Jobs, including runs queued by another replica or the `run` command. Each change wakes the queue. The leader reads the current Jobs from Kubernetes before deciding what to start or settle. Failed starts are retried after one minute. A check after five quiet minutes catches missed changes without repeatedly listing Jobs while the queue is idle.
 
@@ -33,6 +33,10 @@ For Gitea set `provider: gitea`, `gitea.endpoint` to the HTTPS instance root (fo
 Use a dedicated non-admin account with write access only to the intended repositories. Grant `read:user`, `read:organization`, `write:repository` and `write:issue`. Enable issues for the dashboard. Each worker gets the **same token** and can access everything that account can access, not just the repository being processed. The allowlist limits scheduling, not token permissions. Separate mutually untrusted repositories into different accounts and deployments. The server deletes each Job’s token Secret but never revokes this token. Rotate by rolling out a new token for the same account, waiting for old Jobs to finish and revoking the old token at the forge.
 
 Configure a native JSON webhook at `POST /webhook` with the signing secret and select pushes, issues and pull requests. A changed default-branch push, a body edit to an issue opened by the bot, or a body edit or closure of a `renovate/` pull request queues a run. The bot’s own edits and closures are ignored by numeric sender ID; other bots count. The handler budgets four seconds for delivery. Failed deliveries are not automatically retried: keep the hourly sweep enabled to catch missed work and new grants. The server checks current write access, repository state and the allowlist before starting, including for manual requests.
+
+## GitLab
+
+For GitLab, see [GitLab setup](docs/gitlab.md).
 
 ## GitHub webhooks
 
@@ -121,12 +125,12 @@ This queues a run without acquiring the Lease, and the leader starts it. It read
 
 | Path | Use |
 | --- | --- |
-| `POST /webhook` | Signed webhook deliveries |
+| `POST /webhook` | Webhook deliveries for the selected provider |
 | `GET /healthz` | Liveness |
 | `GET /readyz` | Readiness. Succeeds when this replica has bound the queue, can list Jobs and is not draining |
 | `GET /metrics` | Prometheus metrics |
 
-Only `/webhook` has to be reachable from the forge.
+If webhooks are enabled, only `/webhook` has to be reachable from the configured forge.
 
 ## Configuration
 
