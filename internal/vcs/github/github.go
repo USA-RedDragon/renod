@@ -94,7 +94,12 @@ type Client struct {
 	mintWorkers sync.WaitGroup
 	draining    bool
 	revokeMu    sync.Mutex
-	pending     map[string]time.Time
+	pending     map[vcs.Credential]bool
+	store       vcs.ReleaseStore
+	batch       chan struct{}
+	writing     bool
+	blocked     bool
+	discarded   bool
 }
 
 // New returns a client for the App with the given ID and PEM private key.
@@ -128,7 +133,7 @@ func New(endpoint string, appID int64, privateKey string, client *http.Client) (
 		installationHTTP: &installationHTTP,
 		botLookup:        make(chan struct{}, 1),
 		mints:            make(chan struct{}, 16),
-		pending:          make(map[string]time.Time),
+		pending:          make(map[vcs.Credential]bool),
 	}, nil
 }
 
@@ -230,6 +235,13 @@ func (c *Client) installationToken(ctx context.Context, jwt string, id int64, in
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
+	c.revokeMu.Lock()
+	blocked := c.blocked || c.draining
+	c.revokeMu.Unlock()
+	if blocked {
+		<-c.mints
+		return "", errors.New("installation token issuance paused")
+	}
 	type result struct {
 		token string
 		err   error
@@ -278,7 +290,9 @@ func (c *Client) Drain(ctx context.Context) {
 	c.draining = true
 	c.revokeMu.Unlock()
 	c.mintWorkers.Wait()
-	c.RetryRevocations(ctx)
+	if c.discarded {
+		c.RetryRevocations(ctx)
+	}
 }
 
 func (c *Client) mint(ctx context.Context, jwt string, id int64, in tokenRequest) (string, error) {

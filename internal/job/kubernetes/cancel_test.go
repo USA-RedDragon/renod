@@ -11,6 +11,35 @@ import (
 	clienttesting "k8s.io/client-go/testing"
 )
 
+func TestCancelBeforeStorage(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 1)
+	const repo = "example-org/app"
+	e.enqueue(repo, queue.TriggerManual, queue.Queued)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	runs, err := e.runner.List(ctx)
+	if err != nil || len(runs) != 1 {
+		t.Fatal("expected one queued run")
+	}
+	token, err := e.tokens.Acquire(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if _, _, err := e.runner.Start(ctx, runs[0], token); !errors.Is(err, context.Canceled) {
+		t.Fatal("started a canceled run")
+	}
+	if len(e.tokens.revoked) != 1 || e.tokens.revoked[0] != token.Value {
+		t.Fatal("lost the unclaimed credential")
+	}
+	for _, a := range e.client.Actions() {
+		if a.Matches("create", "secrets") {
+			t.Fatal("stored a discarded credential")
+		}
+	}
+}
+
 func TestCancelBlockedEnqueue(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 1)

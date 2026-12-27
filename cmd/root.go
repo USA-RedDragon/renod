@@ -123,6 +123,9 @@ func newQueue(cfg *config.Config, tokens *github.Client, m *metrics.Metrics) (*j
 		return nil, err
 	}
 	backend := kubernetes.New(clients.jobs.Jobs(ns), clients.watch.Jobs(ns), clients.secrets.Secrets(ns), template, tokens)
+	if tokens != nil {
+		tokens.SetReleaseStore(backend)
+	}
 	return &jobQueue{
 		Controller: job.New(backend, tokens, cfg.Jobs.Concurrency, m),
 		lead: func(ctx context.Context, work func(context.Context)) {
@@ -171,10 +174,11 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 	ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	var background sync.WaitGroup
-	background.Go(func() { gh.RunRevocations(ctx) })
+	background.Go(func() { gh.RunLocalRetries(ctx) })
 	background.Go(func() {
 		q.lead(ctx, func(term context.Context) {
 			var workers sync.WaitGroup
+			workers.Go(func() { gh.RunRevocations(term) })
 			if cfg.Schedule.Enabled {
 				sweeper := sweep.New(gh, f, enqueueFor(q, queue.TriggerSchedule), m)
 				workers.Go(func() { sweeper.Run(term, cfg.Schedule.Interval) })

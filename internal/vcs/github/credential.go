@@ -29,12 +29,15 @@ func (c *Client) Release(ctx context.Context, credential vcs.Credential) error {
 	if credential.Value == "" || (!expires.IsZero() && !time.Now().Before(expires)) {
 		return nil
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return c.RevokeToken(ctx, credential.Value)
 }
 
 // Discard takes responsibility for a credential no longer held by the runner.
 func (c *Client) Discard(ctx context.Context, credential vcs.Credential) {
 	if credential.Value != "" {
-		c.DiscardToken(ctx, credential.Value)
+		c.discard(ctx, credential)
 	}
 }
