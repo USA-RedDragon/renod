@@ -17,13 +17,13 @@ func TestJobClientRate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := jobs.QPS(); got != 12 {
-			t.Errorf("Job requests per second = %g; want 12", got)
+		if got := jobs.QPS(); got != 20 {
+			t.Errorf("Job requests per second = %g; want 20", got)
 		}
 		exhaustBurst(t, jobs)
-		time.Sleep(time.Second / 10)
+		time.Sleep(time.Second / 20)
 		if !jobs.TryAccept() {
-			t.Error("Job client did not refill within 100 ms")
+			t.Error("Job client did not refill within 50 ms")
 		}
 	})
 }

@@ -40,7 +40,7 @@ func newKubernetesClients(config *rest.Config) (kubernetesClients, error) {
 	if err != nil {
 		return kubernetesClients{}, fmt.Errorf("failed to create the Lease client: %w", err)
 	}
-	cfg.QPS = 12
+	cfg.QPS = 20
 	jobs, err := batchclient.NewForConfigAndClient(&cfg, httpClient)
 	if err != nil {
 		return kubernetesClients{}, fmt.Errorf("failed to create the Job client: %w", err)
