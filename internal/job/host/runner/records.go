@@ -217,6 +217,15 @@ func (q *Runner) Enqueue(ctx context.Context, repository string, trigger queue.T
 
 // Finished looks up a completion again before cleanup and rerun consumption.
 func (q *Runner) Finished(ctx context.Context, name string) (job.Run, bool, error) {
+	run, err := q.Lookup(ctx, name)
+	if err != nil || run.ID == "" || run.State != queue.Finished || run.Settled {
+		return job.Run{}, false, err
+	}
+	return run, true, nil
+}
+
+// Lookup returns a single observation without fencing other in-flight starts.
+func (q *Runner) Lookup(ctx context.Context, name string) (job.Run, error) {
 	key, _, _ := strings.Cut(name, ".")
 	var run job.Run
 	err := q.store.WithLock(ctx, func(root *os.Root) error {
@@ -224,10 +233,10 @@ func (q *Runner) Finished(ctx context.Context, name string) (job.Run, bool, erro
 		if err != nil {
 			return err
 		}
-		if r := h.find(name); r != nil && r.state() == queue.Finished && !r.Settled {
+		if r := h.find(name); r != nil {
 			run = r.describe()
 		}
 		return nil
 	})
-	return run, run.ID != "", err
+	return run, err
 }

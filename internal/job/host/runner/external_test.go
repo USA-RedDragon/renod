@@ -42,7 +42,11 @@ func TestExternalClaim(t *testing.T) {
 	if err != nil || len(list) != 1 || list[0].State != queue.Running {
 		t.Fatalf("external run lost without observing exit: %v", err)
 	}
-	attempt, deadline, ok := runner.Attempt(list[0])
+	live, err := r.Lookup(ctx, observed.Name)
+	if err != nil || live.State != queue.Running || live.ID != observed.ID {
+		t.Fatalf("stale lookup: %v", err)
+	}
+	attempt, deadline, ok := runner.Attempt(live)
 	if !ok || attempt != ticket || deadline.IsZero() {
 		t.Fatal("wrong active attempt")
 	}
