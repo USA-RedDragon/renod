@@ -3,7 +3,10 @@ package queue_test
 import (
 	"errors"
 	"io"
+	"net/http"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -11,8 +14,44 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	clienttesting "k8s.io/client-go/testing"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestStartPatchDeadline(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 1)
+	patched := false
+	client, err := kubernetes.NewForConfig(&rest.Config{Host: "https://example.org", Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		body := `{}`
+		switch req.Method {
+		case http.MethodGet:
+			body = `{"items":[{"metadata":{"name":"example","annotations":{"renovate-server/repository":"example-org/app"}},"spec":{"suspend":true}}]}`
+		case http.MethodPatch:
+			patched = true
+			deadline, ok := req.Context().Deadline()
+			if !ok || time.Until(deadline) > 4*time.Second {
+				t.Error("start PATCH can exceed the lease renewal margin")
+			}
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := queue.New(client, namespace, nil, e.tokens, 1, e.metrics)
+	if err := q.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !patched {
+		t.Fatal("no start PATCH")
+	}
+}
 
 func TestLostStartResponse(t *testing.T) {
 	t.Parallel()

@@ -17,7 +17,10 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-const startBackoff = time.Minute
+const (
+	startBackoff = time.Minute
+	startTimeout = 3 * time.Second
+)
 
 var errStartUnknown = errors.New("job start could not be confirmed")
 
@@ -60,7 +63,9 @@ func (q *Queue) resume(ctx context.Context, job *batchv1.Job, stored *corev1.Sec
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		updated, err := q.patch(ctx, job, annotations, spec)
+		startCtx, cancel := context.WithTimeout(ctx, startTimeout)
+		updated, err := q.patch(startCtx, job, annotations, spec)
+		cancel()
 		if err == nil {
 			q.recordStart(updated)
 			return nil
