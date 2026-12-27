@@ -35,6 +35,25 @@ func (e *env) term(n int32) {
 	e.runner.BeginTerm(identity)
 }
 
+func TestFenceRetriesStatusConflict(t *testing.T) {
+	t.Parallel()
+	e := newFenceEnv(t, 1)
+	e.term(1)
+	e.enqueue(recoveryRepo, queue.TriggerSchedule, queue.Queued)
+	conflict := true
+	e.client.PrependReactor("patch", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		if conflict {
+			conflict = false
+			return true, nil, apierrors.NewConflict(a.GetResource().GroupResource(), recoveryRepo, errors.New("status changed"))
+		}
+		return false, nil, nil
+	})
+	e.reconcile()
+	if e.running(recoveryRepo) != 1 {
+		t.Fatal("status conflict blocked the queue")
+	}
+}
+
 func TestLegacyStartAfterUpgrade(t *testing.T) {
 	t.Parallel()
 	for _, scenario := range []string{"upgrade", "rollback", "interrupted"} {

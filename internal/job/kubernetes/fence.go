@@ -106,11 +106,23 @@ func (q *Runner) fenceLegacy(ctx context.Context) error {
 }
 
 func (q *Runner) fence(ctx context.Context, j *batchv1.Job) error {
-	if state, _ := jobState(j); state != stateQueued {
-		return nil
+	for attempt := 0; ; attempt++ {
+		if state, _ := jobState(j); state != stateQueued {
+			return nil
+		}
+		_, err := q.patch(ctx, j, map[string]string{annotationAttempt: j.ResourceVersion}, nil)
+		if !apierrors.IsConflict(err) || attempt != 0 {
+			return err
+		}
+		current, err := q.jobs.Get(ctx, j.Name, metav1.GetOptions{})
+		if err != nil {
+			return fmt.Errorf("refresh pending Job: %w", err)
+		}
+		if current.UID != j.UID {
+			return nil
+		}
+		j = current
 	}
-	_, err := q.patch(ctx, j, map[string]string{annotationAttempt: j.ResourceVersion}, nil)
-	return err
 }
 
 func (q *Runner) advance(ctx context.Context, cursor *coordinationv1.Lease, run job.Run) error {
