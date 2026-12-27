@@ -32,8 +32,8 @@ func TestStrictForkDetectionBatchesProjectsWhoseUpstreamsAreNotVisible(t *testin
 		}
 		graphCalls.Add(1)
 		query := graphQuery(t, r)
-		if !strings.Contains(query, `p0: project(fullPath: "`+repository+`")`) || !strings.Contains(query, `p1: project(fullPath: "example-org/team/archived")`) {
-			t.Errorf("expected both projects in the same query, got %q", query)
+		if !strings.Contains(query.Query, `p0: project(fullPath: $n0)`) || !strings.Contains(query.Query, `p1: project(fullPath: $n1)`) || query.Variables["n0"] != repository || query.Variables["n1"] != "example-org/team/archived" {
+			t.Error("expected both project paths in the same query as variables")
 		}
 		_, _ = fmt.Fprint(w, `{"data":{"p0":{"fullPath":"example-org/team/library","isForked":false},"p1":{"fullPath":"example-org/team/archived","isForked":true}}}`)
 	})
@@ -127,19 +127,22 @@ func strictForkClient(t *testing.T, handler http.HandlerFunc) *gitlab.Client {
 	return client
 }
 
-func graphQuery(t *testing.T, r *http.Request) string {
+type graphArguments struct {
+	Query     string            `json:"query"`
+	Variables map[string]string `json:"variables"`
+}
+
+func graphQuery(t *testing.T, r *http.Request) graphArguments {
 	t.Helper()
 	if r.Method != http.MethodPost || r.URL.Path != graphPath || r.URL.RawQuery != "" || r.Header.Get("Authorization") != "Bearer "+workerToken || r.Header.Get("Content-Type") != "application/json" {
 		t.Error("unexpected GraphQL endpoint, method or authentication")
 	}
-	var body struct {
-		Query string `json:"query"`
-	}
+	var body graphArguments
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		t.Errorf("malformed GraphQL HTTP payload: %v", err)
 	}
 	if !strings.Contains(body.Query, "isForked") {
 		t.Error("GraphQL query did not request authoritative fork status")
 	}
-	return body.Query
+	return body
 }

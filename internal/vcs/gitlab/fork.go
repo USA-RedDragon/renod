@@ -69,14 +69,22 @@ func (c *Client) projectForkAllowed(ctx context.Context, p *project) (bool, erro
 
 func (c *Client) resolveForks(ctx context.Context, projects []*project) error {
 	var query strings.Builder
-	query.WriteString("query {")
+	query.WriteString("query(")
+	variables := make(map[string]string, len(projects))
 	for i, p := range projects {
-		fmt.Fprintf(&query, " p%d: project(fullPath: %q) { fullPath %s }", i, p.FullName, forkField)
+		name := "n" + strconv.Itoa(i)
+		variables[name] = p.FullName
+		fmt.Fprintf(&query, "$%s: ID! ", name)
+	}
+	query.WriteString(") {")
+	for i := range projects {
+		fmt.Fprintf(&query, " p%d: project(fullPath: $n%d) { fullPath %s }", i, i, forkField)
 	}
 	query.WriteString(" }")
 	body, err := json.Marshal(struct {
-		Query string `json:"query"`
-	}{Query: query.String()})
+		Query     string            `json:"query"`
+		Variables map[string]string `json:"variables"`
+	}{Query: query.String(), Variables: variables})
 	if err != nil {
 		return vcs.UpstreamError("cannot encode GitLab fork query")
 	}

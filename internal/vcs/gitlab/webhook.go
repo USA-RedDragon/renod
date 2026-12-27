@@ -16,6 +16,7 @@ const (
 	issueEvent = "issue"
 	mrEvent    = "merge_request"
 	otherEvent = "other"
+	workItem   = "work_item"
 	update     = "update"
 	headPrefix = "refs/heads/"
 	hookBudget = 4 * time.Second
@@ -90,7 +91,7 @@ func (d *delivery) Decode(body []byte) (string, error) {
 	if !p.matchesEvent(d.eventHeader, event) {
 		return event, vcs.InvalidError("the GitLab event does not match the payload")
 	}
-	if event == otherEvent {
+	if event == otherEvent || p.Kind == workItem {
 		return event, nil
 	}
 	if !p.validProject(event) {
@@ -129,11 +130,14 @@ func (p *payload) matchesEvent(header, event string) bool {
 	case pushEvent:
 		return p.Kind == event && (p.EventName == "" || p.EventName == event)
 	case issueEvent:
-		kind := issueEvent
-		if header == "Confidential Issue Hook" {
-			kind = "confidential_issue"
+		if p.Kind != event && p.Kind != workItem {
+			return false
 		}
-		return p.Kind == event && (p.Event == "" || p.Event == kind)
+		kind := p.Kind
+		if header == "Confidential Issue Hook" {
+			kind = "confidential_" + kind
+		}
+		return p.Event == "" || p.Event == kind
 	case mrEvent:
 		return p.Kind == event && (p.Event == "" || p.Event == event)
 	default:

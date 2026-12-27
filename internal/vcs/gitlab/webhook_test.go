@@ -82,6 +82,8 @@ func TestWebhookDocumentedEvents(t *testing.T) {
 		{"issue not authored by worker", issueHook, replace(issuePayload, `"author_id":51`, `"author_id":52`), false},
 		{"issue change missing actor", issueHook, replace(issuePayload, otherActor, `"user":null`), false},
 		{"issue label-only update", issueHook, replace(issuePayload, descriptionDiff, `"labels":{"previous":[],"current":[1]}`), false},
+		{"unrelated work item", issueHook, `{"object_kind":"work_item","event_type":"work_item","object_attributes":{"type":"Task","action":"update"}}`, false},
+		{"confidential unrelated work item", "Confidential Issue Hook", `{"object_kind":"work_item","event_type":"confidential_work_item","object_attributes":{"type":"Incident","action":"update"}}`, false},
 		{"rename dashboard does not matter", issueHook, replace(issuePayload, "Dependency Dashboard", "Example Dashboard"), true},
 		{"confidential issue body", "Confidential Issue Hook", replace(issuePayload, `"event_type":"issue"`, `"event_type":"confidential_issue"`), true},
 		{"MR description edit", mrHook, mrPayload, true},
