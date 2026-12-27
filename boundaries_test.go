@@ -13,6 +13,8 @@ const (
 	module   = "github.com/USA-RedDragon/renovate-server"
 	internal = module + "/internal/"
 	vcs      = internal + "vcs"
+	job      = internal + "job"
+	kube     = job + "/kubernetes"
 )
 
 type packageInfo struct {
@@ -26,27 +28,36 @@ func dependsOn(p packageInfo, path string) bool {
 	return slices.ContainsFunc(p.Deps, func(dep string) bool { return dep == path || strings.HasPrefix(dep, path+"/") })
 }
 
-func implementation(path, root string) bool {
-	return strings.HasPrefix(path, root+"/")
+func forbidden(p packageInfo, dep string) bool {
+	path := p.ImportPath
+	if path == dep {
+		return false
+	}
+	if strings.HasPrefix(dep, "k8s.io/") {
+		return path != kube && !strings.HasPrefix(path, kube+"/")
+	}
+	if dep != module && !strings.HasPrefix(dep, module+"/") {
+		return false
+	}
+	switch {
+	case strings.HasPrefix(dep, vcs+"/"), strings.HasPrefix(dep, job+"/"):
+		return true
+	case path == vcs:
+		return true
+	case path == job:
+		return dep != internal+"queue" && dep != internal+"metrics" && dep != vcs
+	case strings.HasPrefix(path, vcs+"/") && p.ForTest == "":
+		return dep != vcs && dep != internal+"filter"
+	}
+	return false
 }
 
 func checkImports(t *testing.T, p packageInfo) {
 	t.Helper()
 	for _, dep := range p.Deps {
-		if !strings.HasPrefix(dep, module+"/") && dep != module {
-			continue
-		}
-		switch {
-		case p.ImportPath == vcs && dep != vcs:
-			t.Errorf("vcs depends on %s", dep)
-		case implementation(dep, vcs) && dep != p.ImportPath:
-			t.Errorf("%s depends on provider %s", p.ImportPath, dep)
-		case implementation(p.ImportPath, vcs) && p.ForTest == "" && dep != vcs && dep != internal+"filter":
+		if forbidden(p, dep) {
 			t.Errorf("%s depends on %s", p.ImportPath, dep)
 		}
-	}
-	if !strings.HasPrefix(p.ImportPath, internal+"kubernetes/") && dependsOn(p, "k8s.io") {
-		t.Errorf("%s depends on Kubernetes", p.ImportPath)
 	}
 	if p.ImportPath != internal+"queue" {
 		return
@@ -73,6 +84,7 @@ func TestPackageBoundaries(t *testing.T) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(out))
 	const provider = vcs + "/github"
+	controls := []string{provider, kube, kube + "/leader"}
 	var direct, transitive bool
 	for dec.More() {
 		var p packageInfo
@@ -86,9 +98,20 @@ func TestPackageBoundaries(t *testing.T) {
 				checkImports(t, p)
 			}
 		case p.ImportPath == module+"/cmd":
-			direct = implementation(provider, vcs) && slices.Contains(p.Imports, provider) && dependsOn(p, provider) && dependsOn(p, "k8s.io")
+			direct = dependsOn(p, "k8s.io")
+			for _, dep := range controls {
+				direct = direct && slices.Contains(p.Imports, dep) && forbidden(p, dep)
+			}
 		case p.ImportPath == module:
-			transitive = !slices.Contains(p.Imports, provider) && dependsOn(p, provider) && dependsOn(p, "k8s.io")
+			transitive = dependsOn(p, "k8s.io")
+			for _, dep := range controls {
+				transitive = transitive && dependsOn(p, dep) && forbidden(p, dep)
+			}
+			for _, dep := range p.Imports {
+				if forbidden(p, dep) {
+					t.Errorf("main imports %s directly", dep)
+				}
+			}
 		case !strings.HasSuffix(p.ImportPath, ".test"):
 			checkImports(t, p)
 		}
