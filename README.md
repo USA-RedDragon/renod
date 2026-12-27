@@ -2,7 +2,7 @@
 
 [![coverage](https://raw.githubusercontent.com/USA-RedDragon/renovate-server/main/.github/badges/coverage.svg)](https://github.com/USA-RedDragon/renovate-server/actions)
 
-Runs the [Renovate](https://github.com/renovatebot/renovate) CLI in Kubernetes Jobs for GitHub Apps (default) or Gitea, on a timer and on signed webhooks.
+Runs the [Renovate](https://github.com/renovatebot/renovate) CLI in Kubernetes Jobs for GitHub Apps (default), Gitea or Forgejo, on a timer and on signed webhooks.
 
 ## How it works
 
@@ -24,9 +24,11 @@ On SIGTERM the pod fails readiness, keeps serving for five seconds while routes 
 
 A second Lease, `renovate-server-start`, records the one Job whose start may still be in flight. Before reusing its slot, the server checks whether that Job started or changes its resource version so that a delayed start cannot succeed. Leave both Leases in place while replicas are running.
 
-## Gitea
+## Gitea and Forgejo
 
-Set `provider: gitea`, `gitea.endpoint` to the HTTPS instance root (for example `https://git.example.com/`, not `/api/v1`), and `repositories` to an explicit list of allowed names or globs such as `example-org/*`. The endpoint must match the published HTTPS clone URLs. Set `GITEA_TOKEN` and `GITEA_WEBHOOK_SECRET` from separate secrets. For a private CA, point `gitea.ca-file` at a PEM bundle. This affects only the server. Mount trust roots independently in the worker and configure Node (`NODE_EXTRA_CA_CERTS`) and Git (`GIT_SSL_CAINFO`) there.
+Choose the native provider for the instance. For Forgejo use `provider: forgejo`, the `forgejo` config section and the `FORGEJO_` environment prefix in place of `GITEA_`. A repository-selected Forgejo token cannot do the authenticated `/user` lookup; limit access through account memberships instead. Use a unique signing secret for each instance: Forgejo also sends Gitea compatibility headers.
+
+For Gitea set `provider: gitea`, `gitea.endpoint` to the HTTPS instance root (for example `https://git.example.com/`, not `/api/v1`), and `repositories` to an explicit list of allowed names or globs such as `example-org/*`. The endpoint must match the published HTTPS clone URLs. Set `GITEA_TOKEN` and `GITEA_WEBHOOK_SECRET` from separate secrets. For a private CA, point `gitea.ca-file` at a PEM bundle. This affects only the server. Mount trust roots independently in the worker and configure Node (`NODE_EXTRA_CA_CERTS`) and Git (`GIT_SSL_CAINFO`) there.
 
 Use a dedicated non-admin account with write access only to the intended repositories. Grant `read:user`, `read:organization`, `write:repository` and `write:issue`. Enable issues for the dashboard. Each worker gets the **same token** and can access everything that account can access, not just the repository being processed. The allowlist limits scheduling, not token permissions. Separate mutually untrusted repositories into different accounts and deployments. The server deletes each Job’s token Secret but never revokes this token. Rotate by rolling out a new token for the same account, waiting for old Jobs to finish and revoking the old token at the forge.
 
