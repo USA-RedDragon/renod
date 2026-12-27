@@ -17,6 +17,8 @@ github:
   # private-key: "(secret)"
   # Secret that GitHub signs webhook deliveries with
   # webhook-secret: "(secret)"
+  # Ignore issue and pull request webhook events sent by other bots
+  ignore-bots: false
 # At least one repository glob, such as example-org/*. Matching ignores case
 # repositories: []
 # Run on repositories that are forks

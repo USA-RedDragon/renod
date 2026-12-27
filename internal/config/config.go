@@ -46,6 +46,7 @@ type GitHub struct {
 	AppID         int64  `name:"app-id" description:"GitHub App ID" required:"true"`
 	PrivateKey    string `name:"private-key" description:"GitHub App private key in PEM form" required:"true" secret:"true"`
 	WebhookSecret string `name:"webhook-secret" description:"Secret that GitHub signs webhook deliveries with" required:"true" secret:"true"`
+	IgnoreBots    bool   `name:"ignore-bots" description:"Ignore issue and pull request webhook events sent by other bots" default:"false"`
 }
 
 // Schedule is the configuration of the periodic sweep.

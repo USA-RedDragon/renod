@@ -31,6 +31,7 @@ type gitHubShadow struct {
 	AppID         *int64  `json:"app-id"         toml:"app-id"         yaml:"app-id"`
 	PrivateKey    *string `json:"private-key"    toml:"private-key"    yaml:"private-key"`
 	WebhookSecret *string `json:"webhook-secret" toml:"webhook-secret" yaml:"webhook-secret"`
+	IgnoreBots    *bool   `json:"ignore-bots"    toml:"ignore-bots"    yaml:"ignore-bots"`
 }
 
 type scheduleShadow struct {
@@ -78,6 +79,8 @@ func configApplyDefaults(cfg *Config, _ string, set configulator.SetOrigin) erro
 	set("http.port", configulator.LayerDefault, "default tag")
 	cfg.GitHub.Endpoint = "https://api.github.com"
 	set("github.endpoint", configulator.LayerDefault, "default tag")
+	cfg.GitHub.IgnoreBots = false
+	set("github.ignore-bots", configulator.LayerDefault, "default tag")
 	cfg.Forks = true
 	set("forks", configulator.LayerDefault, "default tag")
 	cfg.Schedule.Enabled = true
@@ -133,6 +136,10 @@ func (s *configShadow) applyTo(cfg *Config, _ string, set configulator.SetOrigin
 		if s.GitHub.WebhookSecret != nil {
 			cfg.GitHub.WebhookSecret = *s.GitHub.WebhookSecret
 			set("github.webhook-secret", configulator.LayerFile, file)
+		}
+		if s.GitHub.IgnoreBots != nil {
+			cfg.GitHub.IgnoreBots = *s.GitHub.IgnoreBots
+			set("github.ignore-bots", configulator.LayerFile, file)
 		}
 	}
 	if s.Repositories != nil {
@@ -230,6 +237,19 @@ func configApplyEnv(cfg *Config, ec configulator.EnvContext, set configulator.Se
 		cfg.GitHub.WebhookSecret = v
 		set("github.webhook-secret", configulator.LayerEnv, n)
 	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "github", "ignore-bots"); ok {
+		p, err := strconv.ParseBool(v)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "github.ignore-bots",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.GitHub.IgnoreBots = p
+		set("github.ignore-bots", configulator.LayerEnv, n)
+	}
 	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "repositories"); ok {
 		lst := impl.SplitList(v, ec.ArraySeparator)
 		cfg.Repositories = lst
@@ -319,6 +339,7 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 		"github" + o.Separator + "app-id",
 		"github" + o.Separator + "private-key",
 		"github" + o.Separator + "webhook-secret",
+		"github" + o.Separator + "ignore-bots",
 		"repositories",
 		"forks",
 		"schedule" + o.Separator + "enabled",
@@ -349,14 +370,15 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 	fs.Int64(names[4], 0, "GitHub App ID")
 	fs.String(names[5], "", "GitHub App private key in PEM form")
 	fs.String(names[6], "", "Secret that GitHub signs webhook deliveries with")
-	fs.StringSlice(names[7], nil, "At least one repository glob, such as example-org/*. Matching ignores case")
-	fs.Bool(names[8], true, "Run on repositories that are forks")
-	fs.Bool(names[9], true, "Queue every repository at startup and then once per interval")
-	fs.Duration(names[10], time.Duration(int64(900000000000)), "Time between sweeps")
-	fs.String(names[11], "job.yaml", "Path of the Kubernetes Job manifest that each run is made from")
-	fs.Var(impl.NewInt(2), names[12], "Number of Renovate Jobs that run at the same time")
-	fs.String(names[13], "", "Namespace of the Jobs. Defaults to the namespace of the pod")
-	fs.String(names[14], "", "Path of a kubeconfig file. Defaults to the service account of the pod")
+	fs.Bool(names[7], false, "Ignore issue and pull request webhook events sent by other bots")
+	fs.StringSlice(names[8], nil, "At least one repository glob, such as example-org/*. Matching ignores case")
+	fs.Bool(names[9], true, "Run on repositories that are forks")
+	fs.Bool(names[10], true, "Queue every repository at startup and then once per interval")
+	fs.Duration(names[11], time.Duration(int64(900000000000)), "Time between sweeps")
+	fs.String(names[12], "job.yaml", "Path of the Kubernetes Job manifest that each run is made from")
+	fs.Var(impl.NewInt(2), names[13], "Number of Renovate Jobs that run at the same time")
+	fs.String(names[14], "", "Namespace of the Jobs. Defaults to the namespace of the pod")
+	fs.String(names[15], "", "Path of a kubeconfig file. Defaults to the service account of the pod")
 	return nil
 }
 
@@ -444,6 +466,18 @@ func configApplyPFlags(cfg *Config, fs *pflag.FlagSet, o *cpflag.Options, _ stri
 		}
 		cfg.GitHub.WebhookSecret = v
 		set("github.webhook-secret", configulator.LayerCLI, "--"+n)
+	}
+	if n := "github" + o.Separator + "ignore-bots"; fs.Changed(n) {
+		v, err := fs.GetBool(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "github.ignore-bots",
+				Source: "--" + n,
+			}
+		}
+		cfg.GitHub.IgnoreBots = v
+		set("github.ignore-bots", configulator.LayerCLI, "--"+n)
 	}
 	if n := "repositories"; fs.Changed(n) {
 		v, err := fs.GetStringSlice(n)
@@ -866,6 +900,19 @@ func (s *gitHubShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
 					Value: "(redacted)",
 				}
 			}
+		case "ignore-bots":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindTrue, jsontext.KindFalse:
+				b := v.Bool()
+				s.IgnoreBots = &b
+			default:
+				return configJSONError(path+".ignore-bots", v, fmt.Errorf("expected a bool, got %v", v.Kind()))
+			}
 		default:
 			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
 				return &configulator.UnknownKeyError{Path: path + "." + configQuoteKey(key)}
@@ -1055,6 +1102,7 @@ func (c Config) PrintConfig() string {
 	fmt.Fprintf(&b, "github.app-id = %v\n", c.GitHub.AppID)
 	b.WriteString("github.private-key = (redacted)\n")
 	b.WriteString("github.webhook-secret = (redacted)\n")
+	fmt.Fprintf(&b, "github.ignore-bots = %v\n", c.GitHub.IgnoreBots)
 	fmt.Fprintf(&b, "repositories = %v\n", c.Repositories)
 	fmt.Fprintf(&b, "forks = %v\n", c.Forks)
 	fmt.Fprintf(&b, "schedule.enabled = %v\n", c.Schedule.Enabled)
