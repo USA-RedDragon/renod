@@ -12,7 +12,15 @@ Each run is a Job made from a manifest you supply. A waiting run is a suspended 
 - Webhook and manual runs start before scheduled ones. Otherwise the oldest starts first.
 - When a Job starts, it gets a GitHub token that can access only its own repository. The token is kept in a Secret that is deleted when the Job finishes.
 
-Run one replica, with the `Recreate` strategy.
+## Rolling updates
+
+Run two replicas behind a Service. Use a Deployment with `strategy.type: RollingUpdate`, `maxUnavailable: 0`, `maxSurge: 1` and `terminationGracePeriodSeconds: 45` on the pod. Probe `/healthz` for liveness and `/readyz` for readiness. Apply the [Role](role.example.yaml) before upgrading. When migrating from a version without leader election, stop the old dispatcher before starting the first new one.
+
+Every replica accepts webhooks. Only the holder of the `renovate-server` Lease in the Jobs namespace starts and settles Jobs and runs scheduled sweeps. The server creates the Lease automatically. `renovate_server_leader` is 1 on the leader; other replicas report zero for the leader, queued and running gauges. On loss of leadership the replica stops its workers and rejoins the election without interrupting webhooks.
+
+On SIGTERM the pod fails readiness, keeps serving for five seconds while routes change, then allows ten seconds for open requests to finish. No `preStop` hook is needed. In parallel, the leader stops both workers before releasing the Lease. After a crash, another replica must wait for the 15-second Lease to expire.
+
+A Lease cannot fence a request already sent to Kubernetes. The start PATCH has a three-second timeout, but if a delayed request reaches the API after the client gives up, one extra Job could start beyond the concurrency limit.
 
 ## Webhooks
 
@@ -56,6 +64,9 @@ kind: Role
 metadata:
   name: renovate-server
 rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create, get, update]
   - apiGroups: [batch]
     resources: [jobs]
     verbs: [create, get, list, patch, delete]
@@ -71,7 +82,7 @@ rules:
 renovate-server run example-org/app
 ```
 
-This queues a run, and the server starts it. It reads the same configuration as the server, so run it in the server's container.
+This queues a run without acquiring the Lease, and the leader starts it. It reads the same configuration as the server, so run it in the server's container.
 
 ## Endpoints
 
@@ -79,7 +90,7 @@ This queues a run, and the server starts it. It reads the same configuration as 
 | --- | --- |
 | `POST /webhook` | GitHub webhook deliveries |
 | `GET /healthz` | Liveness |
-| `GET /readyz` | Readiness. Succeeds after the first complete pass over the queue |
+| `GET /readyz` | Readiness. Succeeds when this replica can list Jobs and is not draining |
 | `GET /metrics` | Prometheus metrics |
 
 Only `/webhook` has to be reachable from GitHub.

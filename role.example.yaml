@@ -3,6 +3,9 @@ kind: Role
 metadata:
   name: renovate-server
 rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create, get, update]
   - apiGroups: [batch]
     resources: [jobs]
     verbs: [create, get, list, patch, delete]
