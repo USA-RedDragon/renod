@@ -3,15 +3,9 @@ package webhook
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -26,9 +20,6 @@ const (
 )
 
 const (
-	// GitHub caps payloads at 25 MB.
-	maxBody         = 25 << 20
-	signaturePrefix = "sha256="
 	branchPrefix    = "renovate/"
 	botType         = "Bot"
 	eventPush       = "push"
@@ -56,17 +47,22 @@ type Options struct {
 
 // Handler is the webhook endpoint.
 type Handler struct {
-	list    func(context.Context, int64) ([]github.Repository, error)
-	secret  []byte
-	filter  *filter.Filter
-	enqueue EnqueueFunc
-	metrics *metrics.Metrics
-	options Options
+	normalBodies bodySlots
+	largeBodies  bodySlots
+	list         func(context.Context, int64) ([]github.Repository, error)
+	secret       []byte
+	filter       *filter.Filter
+	enqueue      EnqueueFunc
+	metrics      *metrics.Metrics
+	options      Options
 }
 
 // New returns a handler that accepts deliveries signed with secret.
 func New(secret string, f *filter.Filter, enqueue EnqueueFunc, m *metrics.Metrics, list func(context.Context, int64) ([]github.Repository, error), options Options) *Handler {
-	return &Handler{secret: []byte(secret), filter: f, enqueue: enqueue, metrics: m, list: list, options: options}
+	return &Handler{
+		normalBodies: newBodySlots(8), largeBodies: newBodySlots(1),
+		secret: []byte(secret), filter: f, enqueue: enqueue, metrics: m, list: list, options: options,
+	}
 }
 
 type user struct {
@@ -96,22 +92,6 @@ type payload struct {
 	} `json:"installation"`
 	Repositories      []github.Repository `json:"repositories"`
 	RepositoriesAdded []github.Repository `json:"repositories_added"`
-}
-
-func signature(header string) ([sha256.Size]byte, bool) {
-	var got [sha256.Size]byte
-	text, ok := strings.CutPrefix(header, signaturePrefix)
-	if !ok || len(text) != hex.EncodedLen(len(got)) {
-		return got, false
-	}
-	_, err := hex.Decode(got[:], []byte(text))
-	return got, err == nil
-}
-
-func (h *Handler) rejectSignature(w http.ResponseWriter) {
-	h.metrics.SignatureFailures.Inc()
-	slog.Warn("Rejected a webhook delivery with a missing or wrong signature")
-	http.Error(w, "invalid signature", http.StatusUnauthorized)
 }
 
 // targets returns candidate repositories before filter and actor checks.
@@ -175,60 +155,16 @@ func eventLabel(event string) string {
 	}
 }
 
-func readBody(w http.ResponseWriter, r *http.Request, deadline time.Time) ([]byte, bool) {
-	if err := http.NewResponseController(w).SetReadDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
-		http.Error(w, "cannot set payload read deadline", http.StatusServiceUnavailable)
-		return nil, false
-	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
-	var tooLarge *http.MaxBytesError
-	switch {
-	case err == nil:
-		return body, true
-	case errors.As(err, &tooLarge):
-		http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
-	case errors.Is(err, os.ErrDeadlineExceeded):
-		http.Error(w, "timed out reading the payload", http.StatusServiceUnavailable)
-	default:
-		http.Error(w, "cannot read the payload", http.StatusBadRequest)
-	}
-	return nil, false
-}
-
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.ContentLength > maxBody {
-		http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
-		return
-	}
-	got, ok := signature(r.Header.Get("X-Hub-Signature-256"))
-	if !ok {
-		h.rejectSignature(w)
-		return
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), deliveryTimeout)
 	defer cancel()
-	deadline, _ := ctx.Deadline()
-	body, ok := readBody(w, r, deadline)
-	if !ok {
+	var p payload
+	if !h.readPayload(ctx, w, r, &p) {
 		return
 	}
-	mac := hmac.New(sha256.New, h.secret)
-	mac.Write(body)
-	var digest [sha256.Size]byte
-	if !hmac.Equal(got[:], mac.Sum(digest[:0])) {
-		h.rejectSignature(w)
-		return
-	}
-
 	event := eventLabel(r.Header.Get("X-GitHub-Event"))
 	count := func(result string) { h.metrics.Deliveries.WithLabelValues(event, result).Inc() }
 
-	var p payload
-	if err := json.Unmarshal(body, &p); err != nil {
-		count(resultInvalid)
-		http.Error(w, "the payload is not JSON", http.StatusBadRequest)
-		return
-	}
 	repos := targets(event, &p)
 	if (event == eventInstall && p.Action == actionCreated) || (event == eventRepoAccess && len(repos) > 0) {
 		var ok bool
