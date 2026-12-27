@@ -5,11 +5,11 @@ log-level: "info"
 http:
   # Address to listen on. The default, [::], listens on all interfaces
   bind: "[::]"
-  # Port to listen on
+  # Port to listen on (1-65535)
   port: 8080
 # GitHub App configuration
 github:
-  # GitHub REST API URL
+  # Absolute HTTP(S) GitHub REST API URL without credentials, query or fragment
   endpoint: "https://api.github.com"
   # GitHub App ID
   # app-id: 0
@@ -17,7 +17,7 @@ github:
   # private-key: "(secret)"
   # Secret that GitHub signs webhook deliveries with
   # webhook-secret: "(secret)"
-# Globs of the repositories to run on, such as example-org/*. Matching ignores case
+# At least one repository glob, such as example-org/*. Matching ignores case
 # repositories: []
 # Run on repositories that are forks
 forks: true

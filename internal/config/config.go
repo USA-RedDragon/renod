@@ -6,7 +6,9 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"path"
+	"strings"
 	"time"
 )
 
@@ -25,7 +27,7 @@ type Config struct {
 	LogLevel     LogLevel   `name:"log-level" description:"Logging level for the application. One of debug, info, warn, or error" default:"info"`
 	HTTP         HTTP       `name:"http" description:"HTTP server configuration"`
 	GitHub       GitHub     `name:"github" description:"GitHub App configuration"`
-	Repositories []string   `name:"repositories" description:"Globs of the repositories to run on, such as example-org/*. Matching ignores case" required:"true"`
+	Repositories []string   `name:"repositories" description:"At least one repository glob, such as example-org/*. Matching ignores case" required:"true"`
 	Forks        bool       `name:"forks" description:"Run on repositories that are forks" default:"true"`
 	Schedule     Schedule   `name:"schedule" description:"Periodic runs of every repository"`
 	Jobs         Jobs       `name:"jobs" description:"Renovate Jobs"`
@@ -35,12 +37,12 @@ type Config struct {
 // HTTP is the listener configuration.
 type HTTP struct {
 	Bind string `name:"bind" description:"Address to listen on. The default, [::], listens on all interfaces" default:"[::]"`
-	Port uint16 `name:"port" description:"Port to listen on" default:"8080"`
+	Port uint16 `name:"port" description:"Port to listen on (1-65535)" default:"8080"`
 }
 
 // GitHub is the GitHub App configuration.
 type GitHub struct {
-	Endpoint      string `name:"endpoint" description:"GitHub REST API URL" default:"https://api.github.com"`
+	Endpoint      string `name:"endpoint" description:"Absolute HTTP(S) GitHub REST API URL without credentials, query or fragment" default:"https://api.github.com"`
 	AppID         int64  `name:"app-id" description:"GitHub App ID" required:"true"`
 	PrivateKey    string `name:"private-key" description:"GitHub App private key in PEM form" required:"true" secret:"true"`
 	WebhookSecret string `name:"webhook-secret" description:"Secret that GitHub signs webhook deliveries with" required:"true" secret:"true"`
@@ -67,7 +69,10 @@ type Kubernetes struct {
 
 var (
 	ErrInvalidLogLevel     = errors.New("invalid log level provided")
+	ErrInvalidPort         = errors.New("http.port must be positive")
 	ErrInvalidAppID        = errors.New("github.app-id must be positive")
+	ErrInvalidEndpoint     = errors.New("github.endpoint must be an absolute HTTP(S) URL without credentials, query or fragment")
+	ErrEmptyRepositories   = errors.New("repositories must contain at least one glob")
 	ErrInvalidRepositories = errors.New("repositories has an invalid glob")
 	ErrInvalidInterval     = errors.New("schedule.interval must be at least one minute")
 	ErrInvalidConcurrency  = errors.New("jobs.concurrency must be at least 1")
@@ -81,8 +86,19 @@ func (c Config) Validate() error {
 	default:
 		return ErrInvalidLogLevel
 	}
+	if c.HTTP.Port == 0 {
+		return ErrInvalidPort
+	}
 	if c.GitHub.AppID <= 0 {
 		return ErrInvalidAppID
+	}
+	endpoint, err := url.Parse(c.GitHub.Endpoint)
+	if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") || endpoint.Hostname() == "" ||
+		endpoint.User != nil || endpoint.RawQuery != "" || endpoint.ForceQuery || strings.Contains(c.GitHub.Endpoint, "#") {
+		return ErrInvalidEndpoint
+	}
+	if len(c.Repositories) == 0 {
+		return ErrEmptyRepositories
 	}
 	for _, glob := range c.Repositories {
 		if _, err := path.Match(glob, ""); err != nil || glob == "" {
