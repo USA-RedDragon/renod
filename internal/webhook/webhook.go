@@ -1,0 +1,173 @@
+// Package webhook receives GitHub webhook deliveries and queues runs for them.
+package webhook
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/USA-RedDragon/renovate-server/internal/filter"
+	"github.com/USA-RedDragon/renovate-server/internal/github"
+	"github.com/USA-RedDragon/renovate-server/internal/metrics"
+)
+
+const (
+	// GitHub caps payloads at 25 MB.
+	maxBody         = 25 << 20
+	signaturePrefix = "sha256="
+	branchPrefix    = "renovate/"
+	botType         = "Bot"
+
+	resultQueued  = "queued"
+	resultIgnored = "ignored"
+	resultInvalid = "invalid"
+	resultFailed  = "failed"
+)
+
+// EnqueueFunc queues a run for the repository with the given owner/name.
+type EnqueueFunc func(ctx context.Context, fullName string) error
+
+// Handler is the webhook endpoint.
+type Handler struct {
+	secret  []byte
+	filter  *filter.Filter
+	enqueue EnqueueFunc
+	metrics *metrics.Metrics
+}
+
+// New returns a handler that accepts deliveries signed with secret.
+func New(secret string, f *filter.Filter, enqueue EnqueueFunc, m *metrics.Metrics) *Handler {
+	return &Handler{secret: []byte(secret), filter: f, enqueue: enqueue, metrics: m}
+}
+
+type user struct {
+	Type string `json:"type"`
+}
+
+type payload struct {
+	Action     string            `json:"action"`
+	Ref        string            `json:"ref"`
+	Deleted    bool              `json:"deleted"`
+	Repository github.Repository `json:"repository"`
+	Sender     user              `json:"sender"`
+	Changes    struct {
+		Body *struct{} `json:"body"`
+	} `json:"changes"`
+	Issue struct {
+		User user `json:"user"`
+	} `json:"issue"`
+	PullRequest struct {
+		Head struct {
+			Ref string `json:"ref"`
+		} `json:"head"`
+	} `json:"pull_request"`
+	Repositories      []github.Repository `json:"repositories"`
+	RepositoriesAdded []github.Repository `json:"repositories_added"`
+}
+
+func (h *Handler) verify(body []byte, header string) bool {
+	text, ok := strings.CutPrefix(header, signaturePrefix)
+	if !ok {
+		return false
+	}
+	got, err := hex.DecodeString(text)
+	if err != nil {
+		return false
+	}
+	mac := hmac.New(sha256.New, h.secret)
+	mac.Write(body)
+	return hmac.Equal(got, mac.Sum(nil))
+}
+
+// targets returns the repositories that a delivery asks to run on. Renovate
+// edits its own issues and pull requests during a run, so edits by bots are
+// skipped: they would start another run each time.
+func targets(event string, p *payload) []github.Repository {
+	repo := []github.Repository{p.Repository}
+	human := p.Sender.Type != botType
+	switch event {
+	case "push":
+		if !p.Deleted && p.Repository.DefaultBranch != "" && p.Ref == "refs/heads/"+p.Repository.DefaultBranch {
+			return repo
+		}
+	case "issues":
+		if p.Action == "edited" && human && p.Changes.Body != nil && p.Issue.User.Type == botType {
+			return repo
+		}
+	case "pull_request":
+		if !human || !strings.HasPrefix(p.PullRequest.Head.Ref, branchPrefix) {
+			return nil
+		}
+		if p.Action == "closed" || (p.Action == "edited" && p.Changes.Body != nil) {
+			return repo
+		}
+	case "installation":
+		if p.Action == "created" {
+			return p.Repositories
+		}
+	case "installation_repositories":
+		if p.Action == "added" {
+			return p.RepositoriesAdded
+		}
+	}
+	return nil
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "cannot read the payload", http.StatusBadRequest)
+		return
+	}
+	if !h.verify(body, r.Header.Get("X-Hub-Signature-256")) {
+		h.metrics.SignatureFailures.Inc()
+		slog.Warn("Rejected a webhook delivery with a missing or wrong signature")
+		http.Error(w, "invalid signature", http.StatusUnauthorized)
+		return
+	}
+
+	event := r.Header.Get("X-GitHub-Event")
+	count := func(result string) { h.metrics.Deliveries.WithLabelValues(event, result).Inc() }
+
+	var p payload
+	if err := json.Unmarshal(body, &p); err != nil {
+		count(resultInvalid)
+		http.Error(w, "the payload is not JSON", http.StatusBadRequest)
+		return
+	}
+	queued, failed := 0, 0
+	for _, repo := range targets(event, &p) {
+		if !h.filter.Match(repo) {
+			continue
+		}
+		if err := h.enqueue(r.Context(), repo.FullName); err != nil {
+			slog.Error("Failed to queue a run", "repository", repo.FullName, "event", event, "error", err)
+			failed++
+			continue
+		}
+		queued++
+	}
+	switch {
+	case failed > 0:
+		count(resultFailed)
+		http.Error(w, "failed to queue a run", http.StatusInternalServerError)
+	case queued > 0:
+		count(resultQueued)
+		w.WriteHeader(http.StatusAccepted)
+	default:
+		count(resultIgnored)
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
