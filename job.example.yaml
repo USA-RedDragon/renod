@@ -21,6 +21,8 @@ spec:
           env:
             - name: RENOVATE_BINARY_SOURCE
               value: global
+            - name: RENOVATE_EXIT_CODE_FOR_ERRORS
+              value: "true"
             - name: RENOVATE_CONFIG_FILE
               value: /etc/renovate/config.js
             - name: LOG_FORMAT
