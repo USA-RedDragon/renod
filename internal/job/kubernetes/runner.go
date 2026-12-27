@@ -150,6 +150,7 @@ func describe(j *batchv1.Job) job.Run {
 			run.FinishedAt = j.Status.CompletionTime.Time
 		}
 	}
+	describeRetry(j, &run)
 	return run
 }
 

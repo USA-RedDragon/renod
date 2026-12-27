@@ -111,6 +111,8 @@ func (t *Template) build(repository, key, name string, trigger queue.Trigger, no
 	job.Name = name
 	job.GenerateName = ""
 	job.Namespace = ""
+	delete(job.Annotations, annotationRetryCount)
+	delete(job.Annotations, annotationNotBefore)
 
 	labels := map[string]string{labelManagedBy: managedBy, labelRepository: hash}
 	setAll(&job.Labels, labels)

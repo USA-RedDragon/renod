@@ -3,7 +3,6 @@ package kubernetes
 import (
 	"context"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/job"
@@ -56,14 +55,8 @@ func (q *Runner) tryEnqueue(ctx context.Context, repository string, trigger queu
 	if err != nil {
 		return "", err
 	}
-	// A successor may already have settled this request while we were
-	// handing over leadership. Check the same snapshot we use for creation.
-	if predecessor != nil && !slices.ContainsFunc(jobs, func(j batchv1.Job) bool {
-		return !damaged[j.Name] && string(j.UID) == predecessor.ID && j.Annotations[annotationSettled] == ""
-	}) {
-		return queue.AlreadyQueued, nil
-	}
 	entries := make([]queue.Entry, len(jobs))
+	var previous job.Run
 	for i := range jobs {
 		if damaged[jobs[i].Name] {
 			// Reserve the name for nextName without promoting or rerunning this Job.
@@ -73,24 +66,40 @@ func (q *Runner) tryEnqueue(ctx context.Context, repository string, trigger queu
 		if q.names.Canonical(jobs[i].Annotations[annotationRepository]) != key {
 			return "", ErrForeign
 		}
-		entries[i] = describe(&jobs[i]).Entry
+		run := describe(&jobs[i])
+		entries[i] = run.Entry
+		if predecessor != nil && run.ID == predecessor.ID && run.State == queue.Finished && !run.Settled && !run.CleanupPending {
+			previous = run
+		}
+	}
+	if predecessor != nil && previous.ID == "" {
+		return queue.AlreadyQueued, nil
 	}
 	outcome, index := queue.Decide(entries, trigger)
 	if index >= 0 {
-		key := annotationTrigger
 		if outcome == queue.Rerun {
-			key = annotationRerun
+			return outcome, q.annotate(ctx, &jobs[index], annotationRerun, string(trigger))
 		}
-		return outcome, q.annotate(ctx, &jobs[index], key, string(trigger))
+		annotations := map[string]string{annotationTrigger: string(trigger)}
+		if entries[index].Trigger == queue.TriggerRetry {
+			annotations[annotationRetryCount] = ""
+			annotations[annotationNotBefore] = ""
+		}
+		_, err := q.patch(ctx, &jobs[index], annotations, nil)
+		return outcome, err
 	}
 	if outcome != queue.Queued {
 		return outcome, nil
 	}
-	job := q.template.build(repository, key, nextName(key, jobs), trigger, time.Now())
-	q.stamp(job.Labels)
-	q.stamp(job.Spec.Template.Labels)
-	if _, err := q.jobs.Create(ctx, job, metav1.CreateOptions{}); err != nil {
-		return "", fmt.Errorf("create Job %s: %w", job.Name, err)
+	name := nextName(key, jobs)
+	queued := q.template.build(repository, key, name, trigger, time.Now())
+	if trigger == queue.TriggerRetry && !scheduleRetry(queued, previous, key) {
+		return queue.AlreadyQueued, nil
+	}
+	q.stamp(queued.Labels)
+	q.stamp(queued.Spec.Template.Labels)
+	if _, err := q.jobs.Create(ctx, queued, metav1.CreateOptions{}); err != nil {
+		return "", fmt.Errorf("create Job %s: %w", queued.Name, err)
 	}
 	return queue.Queued, nil
 }
