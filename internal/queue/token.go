@@ -21,7 +21,7 @@ func (q *Queue) readToken(ctx context.Context, job *batchv1.Job) (*corev1.Secret
 		return nil, fmt.Errorf("unexpected Secret %s", job.Name)
 	}
 	owner := secret.OwnerReferences[0]
-	if owner.APIVersion != "batch/v1" || owner.Kind != jobKind || owner.UID != job.UID || owner.Name != job.Name {
+	if owner.APIVersion != jobAPIVersion || owner.Kind != jobKind || owner.UID != job.UID || owner.Name != job.Name {
 		return nil, fmt.Errorf("unexpected owner of Secret %s", job.Name)
 	}
 	return secret, nil
