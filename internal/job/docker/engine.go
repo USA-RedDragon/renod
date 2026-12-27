@@ -118,7 +118,15 @@ func (e *Engine) Check(ctx context.Context) (string, error) {
 		APIVersion, MinAPIVersion string
 		Components                []struct{ Name string }
 	}
-	if err := e.request(ctx, http.MethodGet, "/version", nil, &version); err != nil {
+	var info struct {
+		ID, Name, Driver, DockerRootDir string
+		Rootless                        bool
+	}
+	// Podman probes both runtime and package metadata on these endpoints.
+	infoErr := make(chan error, 1)
+	go func() { infoErr <- e.request(ctx, http.MethodGet, apiPrefix+"/info", nil, &info) }()
+	versionErr := e.request(ctx, http.MethodGet, "/version", nil, &version)
+	if err := errors.Join(versionErr, <-infoErr); err != nil {
 		return "", err
 	}
 	if !supportsAPI(version.APIVersion, false) || version.MinAPIVersion != "" && !supportsAPI(version.MinAPIVersion, true) {
@@ -130,13 +138,6 @@ func (e *Engine) Check(ctx context.Context) (string, error) {
 	}
 	if strings.TrimSpace(ping) != "OK" {
 		return "", errors.New("docker ping failed")
-	}
-	var info struct {
-		ID, Name, Driver, DockerRootDir string
-		Rootless                        bool
-	}
-	if err := e.request(ctx, http.MethodGet, apiPrefix+"/info", nil, &info); err != nil {
-		return "", err
 	}
 	for _, part := range version.Components {
 		if part.Name == "Podman Engine" {

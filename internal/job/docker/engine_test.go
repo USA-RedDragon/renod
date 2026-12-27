@@ -99,7 +99,7 @@ func TestEngineCheck(t *testing.T) {
 func TestEngineNoRedirect(t *testing.T) {
 	t.Parallel()
 	engine := wireEngine(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != versionPath {
+		if r.URL.Path != versionPath && r.URL.Path != infoPath {
 			t.Error("followed redirect")
 		}
 		http.Redirect(w, r, "/redirect", http.StatusFound)
@@ -129,5 +129,30 @@ func TestPodmanStoreIdentity(t *testing.T) {
 	first := check("one", "/store")
 	if first == "" || first != check("two", "/store") || first == check("one", "/other") {
 		t.Fatal("Podman generates a random compatibility ID on every request; bind to its persistent store")
+	}
+}
+func TestProbeOverlapsSlowEngineQueries(t *testing.T) {
+	t.Parallel()
+	ready := make(chan struct{})
+	engine := wireEngine(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case versionPath:
+			select {
+			case <-ready:
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = io.WriteString(w, supported)
+		case infoPath:
+			close(ready)
+			_, _ = io.WriteString(w, daemonID)
+		case pingPath:
+			_, _ = io.WriteString(w, "OK")
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if _, err := engine.Check(ctx); err != nil {
+		t.Fatal(err)
 	}
 }
