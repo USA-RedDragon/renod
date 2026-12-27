@@ -3,6 +3,7 @@ package cmd_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -45,12 +46,16 @@ func (w *termWorkers) PendingReleases(ctx context.Context) ([]vcs.Credential, er
 
 func TestObservedSuccessorJoinsTermWorkers(t *testing.T) {
 	t.Parallel()
+	key := fixtureKey(t)
 	for _, last := range []string{"watch", "revocations", "sweep"} {
 		t.Run(last, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				workers := &termWorkers{watch: make(chan struct{}), revoke: make(chan struct{}), sweep: make(chan struct{})}
-				gh := &github.Client{}
+				gh, err := github.New("https://api.example.com", 1, key, &http.Client{})
+				if err != nil {
+					t.Fatal(err)
+				}
 				gh.SetReleaseStore(workers)
 				m := metrics.New(prometheus.NewRegistry())
 				q := job.New(workers, gh, 1, m)
