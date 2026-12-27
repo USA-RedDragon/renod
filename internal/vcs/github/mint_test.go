@@ -11,6 +11,28 @@ import (
 	"time"
 )
 
+func TestMintResponseTimeout(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		posted := false
+		transport := transportFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Method != http.MethodPost {
+				t.Error("unexpected request")
+			}
+			posted = true
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		})
+		c := newRevoker(t, "https://api.example.com", &http.Client{Transport: transport})
+		start := time.Now()
+		_, err := c.InstallationRepositories(t.Context(), 42)
+		c.Drain(t.Context())
+		if !posted || !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != 10*time.Second {
+			t.Fatal("expected a bounded mint even without cancellation")
+		}
+	})
+}
+
 func TestCancelDuringMint(t *testing.T) {
 	t.Parallel()
 	for _, listing := range []bool{false, true} {

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -17,9 +18,15 @@ import (
 type releaseStore struct {
 	entries     []vcs.Credential
 	unavailable bool
+	readError   bool
+	reads       atomic.Int32
 }
 
 func (s *releaseStore) PendingReleases(context.Context) ([]vcs.Credential, error) {
+	s.reads.Add(1)
+	if s.readError {
+		return nil, errors.New("interrupted read")
+	}
 	return slices.Clone(s.entries), nil
 }
 
@@ -37,6 +44,56 @@ func (s *releaseStore) UpdateReleases(ctx context.Context, add, remove []vcs.Cre
 		}
 	}
 	return nil
+}
+
+func TestIdleReleaseRequests(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		store := &releaseStore{}
+		c := newRevoker(t, "https://api.example.com", &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+			t.Error("idle request to GitHub")
+			return nil, context.Canceled
+		})})
+		c.SetReleaseStore(store)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go c.RunLocalRetries(ctx)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if store.reads.Load() != 0 {
+			t.Error("idle follower read the store")
+		}
+		go c.RunRevocations(ctx)
+		synctest.Wait()
+		if store.reads.Load() != 1 {
+			t.Error("missing read on election")
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if store.reads.Load() != 5 {
+			t.Errorf("got %d reads, want one on election and four per minute", store.reads.Load())
+		}
+	})
+}
+
+func TestDrainDuringJointOutage(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		store := &releaseStore{unavailable: true, readError: true}
+		calls := 0
+		c := newRevoker(t, "https://api.example.com", &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		})})
+		c.SetReleaseStore(store)
+		start := time.Now()
+		c.DiscardToken(t.Context(), sampleToken)
+		c.Drain(t.Context())
+		if len(store.entries) != 0 || calls != 2 || time.Since(start) != 4*time.Second {
+			t.Fatal("expected two bounded attempts and no successful handoff")
+		}
+	})
 }
 
 func TestPendingAcrossRestarts(t *testing.T) {
