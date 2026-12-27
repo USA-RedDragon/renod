@@ -18,7 +18,11 @@ const (
 )
 
 func (q *Controller) start(ctx context.Context, run Run) error {
-	credential, err := q.credentials.Acquire(ctx, run.Repository)
+	var credential vcs.Credential
+	err := vcs.ErrNotAccessible
+	if q.valid(run.Repository) {
+		credential, err = q.credentials.Acquire(ctx, run.Repository)
+	}
 	if errors.Is(err, vcs.ErrNotAccessible) {
 		if dropErr := q.runner.Drop(ctx, run); dropErr != nil {
 			return dropErr
@@ -43,7 +47,7 @@ func (q *Controller) settle(ctx context.Context, run Run, pending bool) error {
 		return err
 	}
 	defer q.unlock()
-	if run.PendingRerun {
+	if run.PendingRerun && q.valid(run.Repository) {
 		if _, err := q.runner.Enqueue(ctx, run.Repository, run.Rerun, &run); err != nil {
 			return err
 		}

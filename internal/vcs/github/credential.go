@@ -48,3 +48,6 @@ func (c *Client) Discard(ctx context.Context, credential vcs.Credential) {
 		c.discard(ctx, credential)
 	}
 }
+
+// Names selects the owner/repository convention for GitHub Apps.
+func Names() vcs.Names { return vcs.OwnerNames() }

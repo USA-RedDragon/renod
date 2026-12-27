@@ -38,3 +38,11 @@ func TestMatch(t *testing.T) {
 		})
 	}
 }
+
+func TestNestedNames(t *testing.T) {
+	t.Parallel()
+	f := filter.NewWithNames([]string{"example-org/*/*"}, true, vcs.Names{Canonical: func(n string) string { return n }, Valid: func(n string) bool { return n != "example-org/team/no" }})
+	if !f.Match(vcs.Repository{FullName: "example-org/team/app"}) || f.Match(vcs.Repository{FullName: "Example-Org/team/app"}) || f.Match(vcs.Repository{FullName: "example-org/team/no"}) {
+		t.Fatal("provider name rules ignored")
+	}
+}
