@@ -27,13 +27,16 @@ func (q *Queue) settle(ctx context.Context, name string) error {
 	if err != nil {
 		return fmt.Errorf("get Job %s: %w", name, err)
 	}
-	_, condition := jobState(job)
+	s, condition := jobState(job)
+	if s != stateFinished || job.Annotations[annotationSettled] != "" {
+		return nil
+	}
 	repository := job.Annotations[annotationRepository]
 	if err := q.secrets.Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("delete Secret %s: %w", name, err)
 	}
 	if rerun := Trigger(job.Annotations[annotationRerun]); rerun != "" {
-		if _, err := q.enqueueLocked(ctx, repository, rerun); err != nil {
+		if _, err := q.enqueueLocked(ctx, repository, rerun, job); err != nil {
 			return err
 		}
 	}

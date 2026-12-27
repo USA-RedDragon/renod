@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
@@ -155,7 +156,7 @@ func (q *Queue) Enqueue(ctx context.Context, repository string, trigger Trigger)
 		return "", err
 	}
 	defer q.unlock()
-	outcome, err := q.enqueueLocked(ctx, repository, trigger)
+	outcome, err := q.enqueueLocked(ctx, repository, trigger, nil)
 	if err != nil {
 		return "", err
 	}
@@ -167,13 +168,13 @@ func (q *Queue) Enqueue(ctx context.Context, repository string, trigger Trigger)
 	return outcome, nil
 }
 
-func (q *Queue) enqueueLocked(ctx context.Context, repository string, trigger Trigger) (Outcome, error) {
+func (q *Queue) enqueueLocked(ctx context.Context, repository string, trigger Trigger, predecessor *batchv1.Job) (Outcome, error) {
 	const attempts = 5
 	for attempt := 1; ; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		outcome, err := q.tryEnqueue(ctx, repository, trigger)
+		outcome, err := q.tryEnqueue(ctx, repository, trigger, predecessor)
 		if attempt == attempts || !(apierrors.IsAlreadyExists(err) || apierrors.IsConflict(err) || apierrors.IsNotFound(err)) {
 			return outcome, err
 		}
@@ -203,10 +204,17 @@ func nextName(repository string, jobs []batchv1.Job) string {
 	return jobName(repository, string(latest.UID))
 }
 
-func (q *Queue) tryEnqueue(ctx context.Context, repository string, trigger Trigger) (Outcome, error) {
+func (q *Queue) tryEnqueue(ctx context.Context, repository string, trigger Trigger, predecessor *batchv1.Job) (Outcome, error) {
 	jobs, err := q.list(ctx, labelRepository+"="+repositoryHash(repository))
 	if err != nil {
 		return "", err
+	}
+	// A successor may already have settled this request while we were
+	// handing over leadership. Check the same snapshot we use for creation.
+	if predecessor != nil && !slices.ContainsFunc(jobs, func(j batchv1.Job) bool {
+		return j.UID == predecessor.UID && j.Annotations[annotationSettled] == ""
+	}) {
+		return AlreadyQueued, nil
 	}
 	var running *batchv1.Job
 	for i := range jobs {

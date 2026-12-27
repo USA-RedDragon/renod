@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	batchv1 "k8s.io/api/batch/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -119,5 +120,31 @@ func TestLateManualRerun(t *testing.T) {
 	e.reconcile()
 	if e.running(repo) != 1 {
 		t.Error("manual request lost after settlement")
+	}
+}
+
+func TestHandoverDuringSettle(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 1)
+	e.enqueue(recoveryRepo, queue.TriggerManual, queue.Queued)
+	e.reconcile()
+	e.enqueue(recoveryRepo, queue.TriggerManual, queue.Rerun)
+	e.finish(recoveryRepo, batchv1.JobComplete)
+	client := &interleavingClient{e.client, e.client.BatchV1(), e.client.BatchV1().Jobs(namespace), e.reconcile}
+	tmpl, err := queue.ParseTemplate([]byte(manifest), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := queue.New(client, namespace, tmpl, e.tokens, 1, e.metrics)
+	if err := old.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if testutil.ToFloat64(e.metrics.RunsFinished.WithLabelValues("success")) != 1 {
+		t.Error("settled twice")
+	}
+	e.finish(recoveryRepo, batchv1.JobComplete)
+	e.reconcile()
+	if len(e.jobs(recoveryRepo)) != 2 {
+		t.Fatal("old pass replayed rerun after handover")
 	}
 }
