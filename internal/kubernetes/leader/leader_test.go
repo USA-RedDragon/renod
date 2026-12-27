@@ -8,7 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/leader"
+	"github.com/USA-RedDragon/renovate-server/internal/kubernetes/leader"
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"

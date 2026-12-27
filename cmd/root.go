@@ -19,8 +19,8 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/filter"
 	"github.com/USA-RedDragon/renovate-server/internal/github"
 	"github.com/USA-RedDragon/renovate-server/internal/job"
+	"github.com/USA-RedDragon/renovate-server/internal/kubernetes/leader"
 	"github.com/USA-RedDragon/renovate-server/internal/kubernetes/runner"
-	"github.com/USA-RedDragon/renovate-server/internal/leader"
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	"github.com/USA-RedDragon/renovate-server/internal/server"
@@ -103,9 +103,8 @@ func namespace(cfg *config.Config) (string, error) {
 
 type jobQueue struct {
 	*job.Controller
-	client    kubernetes.Interface
-	checkAPI  func(context.Context) error
-	namespace string
+	lead     func(context.Context, func(context.Context))
+	checkAPI func(context.Context) error
 }
 
 func newQueue(cfg *config.Config, tokens *github.Client, m *metrics.Metrics) (*jobQueue, error) {
@@ -135,9 +134,10 @@ func newQueue(cfg *config.Config, tokens *github.Client, m *metrics.Metrics) (*j
 	backend := runner.New(client, ns, watchClient.Jobs(ns), template, tokens)
 	return &jobQueue{
 		Controller: job.New(backend, tokens, cfg.Jobs.Concurrency, m),
-		client:     client,
-		checkAPI:   backend.CheckAPI,
-		namespace:  ns,
+		lead: func(ctx context.Context, work func(context.Context)) {
+			leader.Run(ctx, client.CoordinationV1(), ns, m, work)
+		},
+		checkAPI: backend.CheckAPI,
 	}, nil
 }
 
@@ -182,7 +182,7 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 	var background sync.WaitGroup
 	background.Go(func() { gh.RunRevocations(ctx) })
 	background.Go(func() {
-		leader.Run(ctx, q.client.CoordinationV1(), q.namespace, m, func(term context.Context) {
+		q.lead(ctx, func(term context.Context) {
 			var workers sync.WaitGroup
 			if cfg.Schedule.Enabled {
 				sweeper := sweep.New(gh, f, enqueueFor(q, queue.TriggerSchedule), m)
