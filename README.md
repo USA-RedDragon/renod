@@ -10,7 +10,7 @@ Each run is a Job made from a manifest you supply. A waiting run is a suspended 
 
 - A repository has at most one waiting Job and one running Job. A webhook or manual request that arrives during a run queues another run after it.
 - Webhook and manual runs start before scheduled ones. Otherwise the oldest starts first.
-- When a Job starts, it gets a GitHub token that can access only its own repository. The token is kept in a Secret that is deleted when the Job finishes.
+- When a Job starts, it gets a GitHub token that can access only its own repository. When the Job finishes, the server revokes the token at GitHub and deletes its Kubernetes Secret.
 
 The leader watches for changes to managed Jobs, including runs queued by another replica or the `run` command. Each change wakes the queue. The leader reads the current Jobs from Kubernetes before deciding what to start or settle. Failed starts are retried after one minute. A check after five quiet minutes catches missed changes without repeatedly listing Jobs while the queue is idle.
 
@@ -53,11 +53,11 @@ The server sets the name, `suspend` and these variables of the `renovate` contai
 
 If the manifest leaves them out, `backoffLimit` is 0, `activeDeadlineSeconds` is 3600, `ttlSecondsAfterFinished` is 86400, `restartPolicy` is `Never` and the service account token is not mounted. GitHub tokens expire after an hour, so a longer deadline does not help.
 
-The server enables `ttlSecondsAfterFinished` only after deleting the token and queueing any requested rerun. Kubernetes measures the TTL from the time the Job finished.
+If GitHub is unavailable, the server keeps the Secret and retries revocation once a minute until the token expires. A requested rerun can start in the meantime. The server enables `ttlSecondsAfterFinished` only after deleting the Secret and queueing any requested rerun. Kubernetes measures the TTL from the time the Job finished.
 
 ## Permissions
 
-The service account of the server needs this Role in its own namespace:
+The server reads token Secrets by name to revoke tokens even after a restart. This Role lets it read any Secret by name in its namespace, so use a dedicated namespace:
 
 <!-- docgen:code file=role.example.yaml -->
 ```yaml
@@ -74,7 +74,7 @@ rules:
     verbs: [create, get, list, watch, patch, delete]
   - apiGroups: [""]
     resources: [secrets]
-    verbs: [create, update, delete]
+    verbs: [create, get, update, delete]
 ```
 <!-- /docgen:code -->
 
