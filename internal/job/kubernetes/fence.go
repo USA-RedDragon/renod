@@ -93,7 +93,7 @@ func (q *Runner) fencePending(ctx context.Context, cursor *coordinationv1.Lease)
 // A skipped term might have run a version that did not record its starts.
 // Publish the new term only after every old observation is unusable.
 func (q *Runner) fenceLegacy(ctx context.Context) error {
-	jobs, err := q.list(ctx, "")
+	jobs, _, err := q.list(ctx, "")
 	if err != nil {
 		return err
 	}

@@ -51,22 +51,27 @@ func nextName(repository string, jobs []batchv1.Job) string {
 }
 
 func (q *Runner) tryEnqueue(ctx context.Context, repository string, trigger queue.Trigger, predecessor *job.Run) (queue.Outcome, error) {
-	key := q.canonical(repository)
-	jobs, err := q.list(ctx, labelRepository+"="+repositoryHash(key))
+	key := q.names.Canonical(repository)
+	jobs, damaged, err := q.list(ctx, labelRepository+"="+repositoryHash(key))
 	if err != nil {
 		return "", err
 	}
 	// A successor may already have settled this request while we were
 	// handing over leadership. Check the same snapshot we use for creation.
 	if predecessor != nil && !slices.ContainsFunc(jobs, func(j batchv1.Job) bool {
-		return string(j.UID) == predecessor.ID && j.Annotations[annotationSettled] == ""
+		return !damaged[j.Name] && string(j.UID) == predecessor.ID && j.Annotations[annotationSettled] == ""
 	}) {
 		return queue.AlreadyQueued, nil
 	}
 	entries := make([]queue.Entry, len(jobs))
 	for i := range jobs {
-		if q.canonical(jobs[i].Annotations[annotationRepository]) != key {
-			return "", errForeign
+		if damaged[jobs[i].Name] {
+			// Reserve the name for nextName without promoting or rerunning this Job.
+			entries[i].State = queue.Finished
+			continue
+		}
+		if q.names.Canonical(jobs[i].Annotations[annotationRepository]) != key {
+			return "", ErrForeign
 		}
 		entries[i] = describe(&jobs[i]).Entry
 	}

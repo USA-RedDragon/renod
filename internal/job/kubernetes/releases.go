@@ -41,7 +41,7 @@ func (q *Runner) readReleases(ctx context.Context) (*corev1.Secret, []vcs.Creden
 		return nil, nil, errors.New("read revocation Secret")
 	}
 	if !q.matches(s.Labels) {
-		return nil, nil, errForeign
+		return nil, nil, ErrForeign
 	}
 	if s.Name != releaseName || s.Labels[labelManagedBy] != managedBy || len(s.OwnerReferences) != 0 {
 		return nil, nil, errors.New("unexpected revocation Secret owner")

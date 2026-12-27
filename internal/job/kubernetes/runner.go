@@ -4,8 +4,9 @@ package kubernetes
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"strings"
+	"log/slog"
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/job"
@@ -25,21 +26,21 @@ var _ job.Runner = (*Runner)(nil)
 
 // Runner stores waiting runs as suspended Jobs and starts them in place.
 type Runner struct {
-	binding   vcs.Binding
-	canonical func(string) string
-	identity  string
-	leases    coordination.LeaseInterface
-	cursor    *coordinationv1.Lease
-	jobs      batchclient.JobInterface
-	watch     batchclient.JobInterface
-	secrets   coreclient.SecretInterface
-	template  *Template
-	cleanup   vcs.CredentialCleanup
+	binding  vcs.Binding
+	names    vcs.Names
+	identity string
+	leases   coordination.LeaseInterface
+	cursor   *coordinationv1.Lease
+	jobs     batchclient.JobInterface
+	watch    batchclient.JobInterface
+	secrets  coreclient.SecretInterface
+	template *Template
+	cleanup  vcs.CredentialCleanup
 }
 
 // New uses a separate, long-lived client for the watch.
 func New(jobs, watch batchclient.JobInterface, secrets coreclient.SecretInterface, leases coordination.LeaseInterface, template *Template, cleanup vcs.CredentialCleanup) *Runner {
-	return &Runner{canonical: strings.ToLower, leases: leases, jobs: jobs, watch: watch, secrets: secrets, template: template, cleanup: cleanup}
+	return &Runner{names: vcs.OwnerNames(), leases: leases, jobs: jobs, watch: watch, secrets: secrets, template: template, cleanup: cleanup}
 }
 
 type state int
@@ -69,21 +70,30 @@ func (q *Runner) CheckAPI(ctx context.Context) error {
 	return err
 }
 
-func (q *Runner) list(ctx context.Context, selector string) ([]batchv1.Job, error) {
+func (q *Runner) list(ctx context.Context, selector string) ([]batchv1.Job, map[string]bool, error) {
 	labels := managedSelector
 	if selector != "" {
 		labels += "," + selector
 	}
 	list, err := q.jobs.List(ctx, metav1.ListOptions{LabelSelector: labels})
 	if err != nil {
-		return nil, fmt.Errorf("list Jobs: %w", err)
+		return nil, nil, fmt.Errorf("list Jobs: %w", err)
 	}
+	var damaged map[string]bool
 	for i := range list.Items {
-		if err := q.checkJob(&list.Items[i]); err != nil {
-			return nil, fmt.Errorf("validate Job %s: %w", list.Items[i].Name, err)
+		j := &list.Items[i]
+		if err := q.checkJob(j); err != nil {
+			if !errors.Is(err, errMalformed) {
+				return nil, nil, fmt.Errorf("validate Job %s: %w", j.Name, err)
+			}
+			slog.WarnContext(ctx, "Ignoring malformed Job", "job", j.Name)
+			if damaged == nil {
+				damaged = make(map[string]bool)
+			}
+			damaged[j.Name] = true
 		}
 	}
-	return list.Items, nil
+	return list.Items, damaged, nil
 }
 
 func (q *Runner) patch(ctx context.Context, job *batchv1.Job, annotations map[string]string, spec map[string]any) (*batchv1.Job, error) {
@@ -158,13 +168,20 @@ func (q *Runner) List(ctx context.Context) ([]job.Run, error) {
 			return nil, err
 		}
 	}
-	jobs, err := q.list(ctx, "")
+	jobs, damaged, err := q.list(ctx, "")
 	if err != nil {
 		return nil, err
 	}
-	runs := make([]job.Run, len(jobs))
+	runs := make([]job.Run, 0, len(jobs))
 	for i := range jobs {
-		runs[i] = describe(&jobs[i])
+		run := describe(&jobs[i])
+		if damaged[run.Name] {
+			if run.State != queue.Running {
+				continue
+			}
+			run.Reference = nil
+		}
+		runs = append(runs, run)
 	}
 	return runs, nil
 }

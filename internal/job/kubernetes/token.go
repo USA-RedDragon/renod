@@ -20,7 +20,7 @@ func (q *Runner) readToken(ctx context.Context, job *batchv1.Job) (*corev1.Secre
 		return nil, err
 	}
 	if !q.matches(secret.Labels) {
-		return nil, errForeign
+		return nil, ErrForeign
 	}
 	if secret.Labels[labelManagedBy] != managedBy || len(secret.OwnerReferences) != 1 {
 		return nil, fmt.Errorf("unexpected Secret %s", job.Name)
