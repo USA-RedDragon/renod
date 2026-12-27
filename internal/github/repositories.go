@@ -5,52 +5,59 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 )
 
 const pageSize = 100
 
 // Repositories lists the repositories of every installation that is not
-// suspended. When some installations fail, it returns the repositories of the
-// others together with the error.
+// suspended. It may return repositories from successful pages together with an error.
 func (c *Client) Repositories(ctx context.Context) ([]Repository, error) {
-	jwt, err := c.jwt()
-	if err != nil {
-		return nil, err
+	ids, listErr := c.installationIDs(ctx)
+	var repos []Repository
+	errs := []error{listErr}
+	for _, id := range ids {
+		found, err := c.InstallationRepositories(ctx, id)
+		repos = append(repos, found...)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("installation %d: %w", id, err))
+		}
 	}
+	return repos, errors.Join(errs...)
+}
+
+func (c *Client) installationIDs(ctx context.Context) ([]int64, error) {
 	var ids []int64
-	for page := 1; ; page++ {
+	seen := make(map[string]struct{})
+	for target := c.endpoint + fmt.Sprintf("/app/installations?per_page=%d&page=1", pageSize); target != ""; {
+		jwt, err := c.jwt()
+		if err != nil {
+			return ids, err
+		}
 		var batch []struct {
 			ID          int64      `json:"id"`
 			SuspendedAt *time.Time `json:"suspended_at"`
 		}
-		path := fmt.Sprintf("/app/installations?per_page=%d&page=%d", pageSize, page)
-		if err := c.do(ctx, http.MethodGet, path, jwt, nil, &batch); err != nil {
-			return nil, err
+		resp, err := c.do(ctx, http.MethodGet, target, jwt, nil, &batch)
+		if err != nil {
+			return ids, err
 		}
 		for _, installation := range batch {
 			if installation.SuspendedAt == nil {
 				ids = append(ids, installation.ID)
 			}
 		}
-		if len(batch) < pageSize {
-			break
-		}
-	}
-	var repos []Repository
-	var errs []error
-	for _, id := range ids {
-		found, err := c.InstallationRepositories(ctx, id)
+		target, err = nextPage(resp, seen)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("installation %d: %w", id, err))
-			continue
+			return ids, err
 		}
-		repos = append(repos, found...)
 	}
-	return repos, errors.Join(errs...)
+	return ids, nil
 }
 
 // InstallationRepositories lists the repositories accessible to one installation.
+// It may return repositories from successful pages together with an error.
 func (c *Client) InstallationRepositories(ctx context.Context, id int64) ([]Repository, error) {
 	jwt, err := c.jwt()
 	if err != nil {
@@ -61,17 +68,45 @@ func (c *Client) InstallationRepositories(ctx context.Context, id int64) ([]Repo
 		return nil, err
 	}
 	var repos []Repository
-	for page := 1; ; page++ {
+	seen := make(map[string]struct{})
+	for target := c.endpoint + fmt.Sprintf("/installation/repositories?per_page=%d&page=1", pageSize); target != ""; {
 		var batch struct {
 			Repositories []Repository `json:"repositories"`
 		}
-		path := fmt.Sprintf("/installation/repositories?per_page=%d&page=%d", pageSize, page)
-		if err := c.do(ctx, http.MethodGet, path, token, nil, &batch); err != nil {
-			return nil, err
+		resp, err := c.do(ctx, http.MethodGet, target, token, nil, &batch)
+		if err != nil {
+			return repos, err
 		}
 		repos = append(repos, batch.Repositories...)
-		if len(batch.Repositories) < pageSize {
-			return repos, nil
+		target, err = nextPage(resp, seen)
+		if err != nil {
+			return repos, err
 		}
 	}
+	return repos, nil
+}
+
+func nextPage(resp *http.Response, seen map[string]struct{}) (string, error) {
+	for _, link := range resp.Header.Values("Link") {
+		before, _, ok := strings.Cut(link, `>; rel="next"`)
+		if !ok {
+			continue
+		}
+		current := resp.Request.URL
+		next, err := current.Parse(before[strings.LastIndexByte(before, '<')+1:])
+		if err != nil {
+			return "", fmt.Errorf("parse next page: %w", err)
+		}
+		if next.User != nil || !sameOrigin(current, next) {
+			return "", errors.New("next page points to a different API origin")
+		}
+		next.Fragment = ""
+		seen[current.String()] = struct{}{}
+		target := next.String()
+		if _, ok := seen[target]; ok {
+			return "", errors.New("GitHub pagination repeats a page")
+		}
+		return target, nil
+	}
+	return "", nil
 }

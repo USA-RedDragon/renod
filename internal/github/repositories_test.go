@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/github"
 )
@@ -66,12 +68,97 @@ func TestInstallationRepositories(t *testing.T) {
 	}
 }
 
+func TestRepositoriesRetainsSuccessfulPages(t *testing.T) {
+	t.Parallel()
+	_, text := newKey(t)
+	tests := []struct {
+		name     string
+		failPath string
+	}{
+		{name: "installation listing", failPath: "/app/installations"},
+		{name: "repository listing", failPath: "/installation/repositories"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == tt.failPath && r.URL.Query().Get("page") == "2" {
+					http.Error(w, "second page unavailable", http.StatusBadGateway)
+					return
+				}
+				if r.URL.Path == tt.failPath {
+					w.Header().Set("Link", `<?page=2>; rel="next"`)
+				}
+				switch r.URL.Path {
+				case "/app/installations":
+					fmt.Fprint(w, `[{"id":7}]`)
+				case "/app/installations/7/access_tokens":
+					fmt.Fprint(w, `{"token":"metadata-token"}`)
+				case "/installation/repositories":
+					fmt.Fprint(w, `{"repositories":[{"id":58,"full_name":"example-org/alice"}]}`)
+				default:
+					t.Errorf("unexpected request %s", r.URL)
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			c, err := github.New(srv.URL, 42, text, srv.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			repos, err := c.Repositories(t.Context())
+			if len(repos) != 1 || repos[0].FullName != "example-org/alice" {
+				t.Errorf("repositories = %+v, want example-org/alice", repos)
+			}
+			var status *github.StatusError
+			if !errors.As(err, &status) || status.Status != http.StatusBadGateway || status.Path != tt.failPath+"?page=2" {
+				t.Errorf("got %v, want the second-page error from %s", err, tt.failPath)
+			}
+		})
+	}
+}
+
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestRepositoriesRefreshesAppJWT(t *testing.T) {
+	t.Parallel()
+	key, text := newKey(t)
+	synctest.Test(t, func(t *testing.T) {
+		transport := transportFunc(func(r *http.Request) (*http.Response, error) {
+			recorder := httptest.NewRecorder()
+			checkJWT(t, &key.PublicKey, r)
+			if r.URL.Query().Get("page") == "1" {
+				<-time.After(10 * time.Minute)
+				recorder.Header().Set("Link", `<?page=2>; rel="next"`)
+			}
+			fmt.Fprint(recorder, `[]`)
+			resp := recorder.Result()
+			resp.Request = r
+			return resp, nil
+		})
+		c, err := github.New("https://api.example.com", 42, text, &http.Client{Transport: transport})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Repositories(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 func TestRepositories(t *testing.T) {
 	t.Parallel()
 	_, text := newKey(t)
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /app/installations", func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, `[{"id":1},{"id":2,"suspended_at":"2026-01-01T00:00:00Z"},{"id":3}]`)
+	mux.HandleFunc("GET /app/installations", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("after") == "next-installation" {
+			fmt.Fprint(w, `[{"id":3}]`)
+			return
+		}
+		w.Header().Set("Link", `<?after=next-installation>; rel="next"`)
+		fmt.Fprint(w, `[{"id":1},{"id":2,"suspended_at":"2026-01-01T00:00:00Z"}]`)
 	})
 	mux.HandleFunc("POST /app/installations/1/access_tokens", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, `{"token":"one"}`)
@@ -86,9 +173,11 @@ func TestRepositories(t *testing.T) {
 		if got := r.Header.Get("Authorization"); got != "Bearer one" {
 			t.Errorf("authorization %q", got)
 		}
-		count := 100
+		count := 1
 		if r.URL.Query().Get("page") == "2" {
 			count = 5
+		} else {
+			w.Header().Set("Link", fmt.Sprintf(`<http://%s/installation/repositories?per_page=100&page=2>; rel="next", <http://%s/installation/repositories?per_page=100&page=2>; rel="last"`, r.Host, r.Host))
 		}
 		repos := make([]github.Repository, count)
 		for i := range repos {
@@ -106,8 +195,8 @@ func TestRepositories(t *testing.T) {
 		t.Fatal(err)
 	}
 	repos, err := c.Repositories(t.Context())
-	if len(repos) != 105 {
-		t.Errorf("got %d repositories, want 105", len(repos))
+	if len(repos) != 6 {
+		t.Errorf("got %d repositories, want 6", len(repos))
 	}
 	var status *github.StatusError
 	if !errors.As(err, &status) || status.Status != http.StatusInternalServerError {

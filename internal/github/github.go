@@ -138,36 +138,37 @@ func (c *Client) jwt() (string, error) {
 	return unsigned + "." + enc.EncodeToString(sig), nil
 }
 
-func (c *Client) do(ctx context.Context, method, path, token string, in, out any) error {
+func (c *Client) do(ctx context.Context, method, target, token string, in, out any) (*http.Response, error) {
 	var body io.Reader
 	if in != nil {
 		data, err := json.Marshal(in)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		body = bytes.NewReader(data)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.endpoint+path, body)
+	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("User-Agent", "renovate-server")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	path := req.URL.RequestURI()
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		text, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
-		return &StatusError{Method: method, Path: path, Status: resp.StatusCode, Body: string(text)}
+		return nil, &StatusError{Method: method, Path: path, Status: resp.StatusCode, Body: string(text)}
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-		return fmt.Errorf("decode %s %s: %w", method, path, err)
+		return nil, fmt.Errorf("decode %s %s: %w", method, path, err)
 	}
-	return nil
+	return resp, nil
 }
 
 type tokenRequest struct {
@@ -180,7 +181,7 @@ func (c *Client) installationToken(ctx context.Context, jwt string, id int64, in
 		Token string `json:"token"`
 	}
 	path := fmt.Sprintf("/app/installations/%d/access_tokens", id)
-	if err := c.do(ctx, http.MethodPost, path, jwt, in, &out); err != nil {
+	if _, err := c.do(ctx, http.MethodPost, c.endpoint+path, jwt, in, &out); err != nil {
 		return "", err
 	}
 	return out.Token, nil
@@ -198,7 +199,7 @@ func (c *Client) RepositoryToken(ctx context.Context, fullName string) (string, 
 		ID int64 `json:"id"`
 	}
 	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name) + "/installation"
-	if err := c.do(ctx, http.MethodGet, path, jwt, nil, &installation); err != nil {
+	if _, err := c.do(ctx, http.MethodGet, c.endpoint+path, jwt, nil, &installation); err != nil {
 		var status *StatusError
 		if errors.As(err, &status) && status.Status == http.StatusNotFound {
 			return "", fmt.Errorf("%w: %s", ErrNotInstalled, fullName)
