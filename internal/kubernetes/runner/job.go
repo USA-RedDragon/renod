@@ -1,4 +1,4 @@
-package job
+package runner
 
 import (
 	"crypto/sha256"
@@ -47,8 +47,6 @@ const (
 var (
 	// ErrInvalidTemplate is returned for a Job manifest that cannot run Renovate.
 	ErrInvalidTemplate = errors.New("invalid Job template")
-	// ErrInvalidRepository is returned for a name that is not owner/name.
-	ErrInvalidRepository = errors.New("invalid repository name")
 )
 
 // Template is the Job manifest that each run is made from.
@@ -163,10 +161,6 @@ func setAll(dst *map[string]string, values map[string]string) {
 	for k, v := range values {
 		(*dst)[k] = v
 	}
-}
-
-func validRepository(name string) bool {
-	return regexp.MustCompile(`^[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$`).MatchString(name)
 }
 
 // Queue identity is case-insensitive, including across restarts.

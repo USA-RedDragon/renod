@@ -1,4 +1,4 @@
-package job_test
+package runner_test
 
 import (
 	"errors"
@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/USA-RedDragon/renovate-server/internal/job"
+	"github.com/USA-RedDragon/renovate-server/internal/kubernetes/runner"
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	"github.com/prometheus/client_golang/prometheus"
@@ -21,12 +22,13 @@ const recoveryRepo = "test/recovery"
 
 func (e *env) restart(text string, limit int) {
 	e.t.Helper()
-	tmpl, err := job.ParseTemplate([]byte(text), testPlatform())
+	tmpl, err := runner.ParseTemplate([]byte(text), testPlatform())
 	if err != nil {
 		e.t.Fatal(err)
 	}
 	e.metrics = metrics.New(prometheus.NewRegistry())
-	e.queue = job.New(e.client, namespace, tmpl, e.tokens, limit, e.metrics)
+	e.runner = runner.New(e.client, namespace, e.client.BatchV1().Jobs(namespace), tmpl, e.tokens)
+	e.queue = job.New(e.runner, e.tokens, limit, e.metrics)
 }
 
 func TestTTLAfterRestart(t *testing.T) {

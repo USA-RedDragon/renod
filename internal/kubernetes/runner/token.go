@@ -1,4 +1,4 @@
-package job
+package runner
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	jobs "github.com/USA-RedDragon/renovate-server/internal/job"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -13,7 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func (q *Queue) readToken(ctx context.Context, job *batchv1.Job) (*corev1.Secret, error) {
+func (q *Runner) readToken(ctx context.Context, job *batchv1.Job) (*corev1.Secret, error) {
 	secret, err := q.secrets.Get(ctx, job.Name, metav1.GetOptions{})
 	if err != nil {
 		return nil, err
@@ -28,11 +29,11 @@ func (q *Queue) readToken(ctx context.Context, job *batchv1.Job) (*corev1.Secret
 	return secret, nil
 }
 
-func (q *Queue) removeToken(ctx context.Context, secret *corev1.Secret, deadline time.Time) error {
+func (q *Runner) removeToken(ctx context.Context, secret *corev1.Secret, deadline time.Time) error {
 	credential := storedCredential(secret)
 	if credential.Value != "" {
 		revokeCtx, cancel := context.WithDeadline(ctx, deadline)
-		err := q.tokens.Release(revokeCtx, credential)
+		err := q.cleanup.Release(revokeCtx, credential)
 		cancel()
 		if err != nil {
 			return fmt.Errorf("revoke token of Job %s: %w", secret.Name, err)
@@ -45,7 +46,7 @@ func (q *Queue) removeToken(ctx context.Context, secret *corev1.Secret, deadline
 	return nil
 }
 
-func (q *Queue) replaceToken(ctx context.Context, job *batchv1.Job, secret *corev1.Secret) (*corev1.Secret, error) {
+func (q *Runner) replaceToken(ctx context.Context, job *batchv1.Job, secret *corev1.Secret) (*corev1.Secret, error) {
 	previous, err := q.readToken(ctx, job)
 	if err != nil {
 		return nil, err
@@ -54,18 +55,23 @@ func (q *Queue) replaceToken(ctx context.Context, job *batchv1.Job, secret *core
 	// late unsuspend must now conflict, even after a leadership change.
 	fenced, err := q.patch(ctx, job, map[string]string{annotationAttempt: job.ResourceVersion}, nil)
 	if err != nil {
-		return nil, errors.Join(errStartUnknown, err)
+		return nil, errors.Join(jobs.ErrStartUnknown, err)
 	}
 	*job = *fenced
 	secret.ResourceVersion = previous.ResourceVersion
 	secret.UID = previous.UID
 	if old := string(previous.Data[tokenKey]); old != "" && old != string(secret.Data[tokenKey]) {
-		q.tokens.Discard(ctx, storedCredential(previous))
+		q.cleanup.Discard(ctx, storedCredential(previous))
 	}
 	return q.secrets.Update(ctx, secret, metav1.UpdateOptions{})
 }
 
-func (q *Queue) dropJob(ctx context.Context, job *batchv1.Job) error {
+// Drop fences a missing repository before handing back any stored credential.
+func (q *Runner) Drop(ctx context.Context, run jobs.Run) error {
+	job, err := observed(run)
+	if err != nil {
+		return err
+	}
 	secret, err := q.readToken(ctx, job)
 	if err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("read Secret %s: %w", job.Name, err)
@@ -75,7 +81,7 @@ func (q *Queue) dropJob(ctx context.Context, job *batchv1.Job) error {
 		return fmt.Errorf("delete Job %s: %w", job.Name, err)
 	}
 	if secret != nil && len(secret.Data[tokenKey]) != 0 {
-		q.tokens.Discard(ctx, storedCredential(secret))
+		q.cleanup.Discard(ctx, storedCredential(secret))
 	}
 	return nil
 }

@@ -1,4 +1,4 @@
-package job_test
+package runner_test
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/job"
+	"github.com/USA-RedDragon/renovate-server/internal/kubernetes/runner"
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
@@ -61,14 +62,15 @@ func (s *tokens) Discard(ctx context.Context, token vcs.Credential) {
 type env struct {
 	t       *testing.T
 	client  *fake.Clientset
-	queue   *job.Queue
+	runner  *runner.Runner
+	queue   *job.Controller
 	tokens  *tokens
 	metrics *metrics.Metrics
 }
 
 func newEnv(t *testing.T, concurrency int) *env {
 	t.Helper()
-	tmpl, err := job.ParseTemplate([]byte(manifest), testPlatform())
+	tmpl, err := runner.ParseTemplate([]byte(manifest), testPlatform())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +93,8 @@ func newEnv(t *testing.T, concurrency int) *env {
 		return false, nil, nil
 	})
 	e := &env{t: t, client: client, tokens: &tokens{errs: map[string]error{}}, metrics: metrics.New(prometheus.NewRegistry())}
-	e.queue = job.New(client, namespace, tmpl, e.tokens, concurrency, e.metrics)
+	e.runner = runner.New(client, namespace, client.BatchV1().Jobs(namespace), tmpl, e.tokens)
+	e.queue = job.New(e.runner, e.tokens, concurrency, e.metrics)
 	return e
 }
 
@@ -121,7 +124,7 @@ func (e *env) jobs(repo string) []batchv1.Job {
 func TestCheckAPI(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 1)
-	if err := e.queue.CheckAPI(t.Context()); err != nil {
+	if err := e.runner.CheckAPI(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	unavailable := errors.New("unavailable")
@@ -131,7 +134,7 @@ func TestCheckAPI(t *testing.T) {
 		}
 		return true, nil, unavailable
 	})
-	if err := e.queue.CheckAPI(t.Context()); !errors.Is(err, unavailable) {
+	if err := e.runner.CheckAPI(t.Context()); !errors.Is(err, unavailable) {
 		t.Errorf("check after outage = %v", err)
 	}
 }

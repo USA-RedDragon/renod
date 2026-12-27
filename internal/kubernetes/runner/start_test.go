@@ -1,4 +1,4 @@
-package job_test
+package runner_test
 
 import (
 	"errors"
@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/job"
+	"github.com/USA-RedDragon/renovate-server/internal/kubernetes/runner"
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -48,7 +49,7 @@ func TestStartPatchDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	q := job.New(client, namespace, nil, e.tokens, 1, e.metrics)
+	q := job.New(runner.New(client, namespace, e.client.BatchV1().Jobs(namespace), nil, e.tokens), e.tokens, 1, e.metrics)
 	if err := q.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}

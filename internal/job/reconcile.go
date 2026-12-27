@@ -10,172 +10,101 @@ import (
 
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
-	batchv1 "k8s.io/api/batch/v1"
-	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
-	batchclient "k8s.io/client-go/kubernetes/typed/batch/v1"
 )
 
-const (
-	startBackoff  = time.Minute
-	startTimeout  = 3 * time.Second
-	cleanupBudget = 3 * time.Second
-)
+const startBackoff = time.Minute
 
-var errStartUnknown = errors.New("job start could not be confirmed")
-
-func (q *Queue) start(ctx context.Context, job *batchv1.Job) error {
-	repository := job.Annotations[annotationRepository]
-	token, err := q.tokens.Acquire(ctx, repository)
+func (q *Controller) start(ctx context.Context, run Run) error {
+	credential, err := q.credentials.Acquire(ctx, run.Repository)
 	if errors.Is(err, vcs.ErrNotAccessible) {
-		if dropErr := q.dropJob(ctx, job); dropErr != nil {
+		if dropErr := q.runner.Drop(ctx, run); dropErr != nil {
 			return dropErr
 		}
-		slog.Warn("Dropped a run: the repository is no longer accessible", "repository", repository)
+		slog.Warn("Dropped a run: the repository is no longer accessible", "repository", run.Repository)
 		return err
 	}
 	if err != nil {
-		return fmt.Errorf("create the token of %s: %w", repository, err)
+		return fmt.Errorf("create the token of %s: %w", run.Repository, err)
 	}
-	if ctx.Err() != nil {
-		q.tokens.Discard(ctx, token)
-		return ctx.Err()
+	started, count, err := q.runner.Start(ctx, run, credential)
+	if err == nil && count {
+		q.metrics.RunsStarted.WithLabelValues(string(started.Trigger)).Inc()
+		slog.Info("Run started", "repository", started.Repository, "job", started.Name, "trigger", started.Trigger)
 	}
-	secret := tokenSecret(job, token)
-	stored, err := q.secrets.Create(ctx, secret, metav1.CreateOptions{})
-	if apierrors.IsAlreadyExists(err) {
-		stored, err = q.replaceToken(ctx, job, secret)
-	}
-	if err != nil {
-		q.tokens.Discard(ctx, token)
-		if errors.Is(err, errStartUnknown) {
-			return errStartUnknown
-		}
-		return fmt.Errorf("could not store the token of Job %s", job.Name)
-	}
-	return q.resume(ctx, job, stored)
+	return err
 }
 
-func (q *Queue) resume(ctx context.Context, job *batchv1.Job, stored *corev1.Secret) error {
-	// Keep the TTL controller from deleting rerun requests during an outage.
-	annotations := map[string]string{}
-	if ttl := job.Spec.TTLSecondsAfterFinished; ttl != nil {
-		annotations[annotationTTL] = fmt.Sprint(*ttl)
+func (q *Controller) settle(ctx context.Context, name string, deadline time.Time) error {
+	run, ok, err := q.runner.Finished(ctx, name)
+	if err != nil || !ok {
+		return err
 	}
-	spec := map[string]any{"suspend": false, "ttlSecondsAfterFinished": nil}
-	for attempt := 0; ; attempt++ {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		startCtx, cancel := context.WithTimeout(ctx, startTimeout)
-		updated, err := q.patch(startCtx, job, annotations, spec)
-		cancel()
-		if err == nil {
-			q.recordStart(updated)
-			return nil
-		}
-		current, readErr := q.jobs.Get(ctx, job.Name, metav1.GetOptions{})
-		if readErr != nil || current.UID != job.UID {
-			return errors.Join(errStartUnknown, err, readErr)
-		}
-		if state, _ := jobState(current); state != stateQueued {
-			if !apierrors.IsConflict(err) {
-				q.recordStart(current)
-			}
-			return nil
-		}
-		if current.Annotations[annotationAttempt] != job.Annotations[annotationAttempt] {
-			return errors.Join(errStartUnknown, err)
-		}
-		// The Job controller can add a Suspended condition while we mint the token.
-		if apierrors.IsConflict(err) && attempt == 0 {
-			job = current
-			continue
-		}
-		return q.rejectedStart(ctx, stored, err)
-	}
-}
-
-func (q *Queue) rejectedStart(ctx context.Context, stored *corev1.Secret, err error) error {
-	// A transport error may still be in flight. Only remove a token we
-	// wrote when the API server definitively rejected the start.
-	if !apierrors.IsForbidden(err) && !apierrors.IsInvalid(err) && !apierrors.IsUnauthorized(err) && !apierrors.IsConflict(err) {
-		return errors.Join(errStartUnknown, err)
-	}
-	return errors.Join(err, q.removeToken(ctx, stored, time.Now().Add(cleanupBudget)))
-}
-
-func (q *Queue) recordStart(job *batchv1.Job) {
-	repository := job.Annotations[annotationRepository]
-	trigger := job.Annotations[annotationTrigger]
-	q.metrics.RunsStarted.WithLabelValues(trigger).Inc()
-	slog.Info("Run started", "repository", repository, "job", job.Name, "trigger", trigger)
-}
-
-func entries(jobs []batchv1.Job) []queue.Entry {
-	result := make([]queue.Entry, len(jobs))
-	for i := range jobs {
-		j := &jobs[i]
-		e := &result[i]
-		e.Key = j.Labels[labelRepository]
-		e.Trigger = queue.Trigger(j.Annotations[annotationTrigger])
-		switch state, _ := jobState(j); state {
-		case stateQueued:
-			e.State = queue.Waiting
-			queuedAt, err := time.Parse(time.RFC3339Nano, j.Annotations[annotationQueuedAt])
-			if err != nil {
-				queuedAt = j.CreationTimestamp.Time
-			}
-			e.QueuedAt = queuedAt
-		case stateRunning:
-			e.State = queue.Running
-		case stateFinished:
-			e.State = queue.Finished
-			e.PendingRerun = j.Annotations[annotationSettled] == "" && j.Annotations[annotationRerun] != ""
+	cleanupErr := q.runner.Cleanup(ctx, run, deadline)
+	if cleanupErr != nil {
+		q.retryAt[run.ID] = time.Now().Add(startBackoff)
+		if run.CleanupPending {
+			return cleanupErr
 		}
 	}
-	return result
+	if err := q.lock(ctx); err != nil {
+		return err
+	}
+	defer q.unlock()
+	if run.PendingRerun {
+		if _, err := q.runner.Enqueue(ctx, run.Repository, run.Rerun, &run); err != nil {
+			return errors.Join(cleanupErr, err)
+		}
+	}
+	count, err := q.runner.Settle(ctx, run, cleanupErr != nil)
+	if err == nil && count {
+		result := "success"
+		if run.Failed {
+			result = "failure"
+		}
+		q.metrics.RunsFinished.WithLabelValues(result).Inc()
+		slog.Info("Run finished", "repository", run.Repository, "job", run.Name, "result", result)
+	}
+	return errors.Join(cleanupErr, err)
 }
 
-// Reconcile settles finished Jobs and starts waiting ones up to the
+// Reconcile settles finished runs and starts waiting ones up to the
 // concurrency limit. It must not run concurrently with itself.
-func (q *Queue) Reconcile(ctx context.Context) error {
+func (q *Controller) Reconcile(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	jobs, err := q.list(ctx, "")
+	runs, err := q.runner.List(ctx)
 	if err != nil {
 		return err
 	}
 	var errs []error
 	settled := false
-	deadline := time.Now().Add(cleanupBudget)
-	for i := range jobs {
+	deadline := time.Now().Add(CleanupBudget)
+	for i := range runs {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if s, _ := jobState(&jobs[i]); s == stateFinished && jobs[i].Annotations[annotationSettled] != annotationOn && !time.Now().Before(q.retryAt[jobs[i].UID]) {
-			errs = append(errs, q.settle(ctx, jobs[i].Name, deadline))
+		if runs[i].State == queue.Finished && !runs[i].Settled && !time.Now().Before(q.retryAt[runs[i].ID]) {
+			errs = append(errs, q.settle(ctx, runs[i].Name, deadline))
 			settled = true
 		}
 	}
 	if settled {
-		if jobs, err = q.list(ctx, ""); err != nil {
+		if runs, err = q.runner.List(ctx); err != nil {
 			return errors.Join(append(errs, err)...)
 		}
 	}
 
-	return errors.Join(append(errs, q.dispatch(ctx, jobs))...)
+	return errors.Join(append(errs, q.dispatch(ctx, runs))...)
 }
 
-func (q *Queue) dispatch(ctx context.Context, jobs []batchv1.Job) error {
-	values := entries(jobs)
-	waiting := map[types.UID]bool{}
-	for i, e := range values {
-		if e.State == queue.Waiting || (e.State == queue.Finished && jobs[i].Annotations[annotationSettled] == cleanupPending) {
-			waiting[jobs[i].UID] = true
+func (q *Controller) dispatch(ctx context.Context, runs []Run) error {
+	values := make([]queue.Entry, len(runs))
+	waiting := map[string]bool{}
+	for i, e := range runs {
+		values[i] = e.Entry
+		if e.State == queue.Waiting || (e.State == queue.Finished && e.CleanupPending) {
+			waiting[runs[i].ID] = true
 		}
 	}
 	for id := range q.retryAt {
@@ -189,20 +118,20 @@ func (q *Queue) dispatch(ctx context.Context, jobs []batchv1.Job) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		job := &jobs[i]
-		if time.Now().Before(q.retryAt[job.UID]) {
+		run := runs[i]
+		if time.Now().Before(q.retryAt[run.ID]) {
 			continue
 		}
-		err := q.start(ctx, job)
+		err := q.start(ctx, run)
 		if errors.Is(err, vcs.ErrNotAccessible) {
 			plan.Dropped()
 			continue
 		}
 		if err != nil {
 			q.metrics.StartFailures.Inc()
-			q.retryAt[job.UID] = time.Now().Add(startBackoff)
+			q.retryAt[run.ID] = time.Now().Add(startBackoff)
 			errs = append(errs, err)
-			if errors.Is(err, errStartUnknown) {
+			if errors.Is(err, ErrStartUnknown) {
 				break
 			}
 			continue
@@ -214,10 +143,10 @@ func (q *Queue) dispatch(ctx context.Context, jobs []batchv1.Job) error {
 	return errors.Join(append(errs, ctx.Err())...)
 }
 
-// Run watches managed Jobs for one leader term and reports each pass to done.
-func (q *Queue) Run(ctx context.Context, jobs batchclient.JobInterface, done func(error)) {
+// Run watches managed runs for one leader term and reports each pass to done.
+func (q *Controller) Run(ctx context.Context, done func(error)) {
 	var workers sync.WaitGroup
-	workers.Go(func() { q.watchJobs(ctx, jobs) })
+	workers.Go(func() { q.runner.Watch(ctx, q.signal) })
 	defer workers.Wait()
 
 	for {

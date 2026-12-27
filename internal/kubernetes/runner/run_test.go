@@ -1,4 +1,4 @@
-package job_test
+package runner_test
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/job"
+	"github.com/USA-RedDragon/renovate-server/internal/kubernetes/runner"
 	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
@@ -24,7 +25,7 @@ func TestRetryWithoutJobEvent(t *testing.T) {
 		e.tokens.errs[repo] = errors.New("unavailable")
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		go e.queue.Run(ctx, e.client.BatchV1().Jobs(namespace), func(error) {})
+		go e.queue.Run(ctx, func(error) {})
 		synctest.Wait()
 		delete(e.tokens.errs, repo)
 		time.Sleep(time.Minute - time.Millisecond)
@@ -47,7 +48,7 @@ func TestExternalJobChanges(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		passes := 0
-		go e.queue.Run(ctx, e.client.BatchV1().Jobs(namespace), func(err error) {
+		go e.queue.Run(ctx, func(err error) {
 			if err != nil {
 				t.Error(err)
 			}
@@ -103,7 +104,7 @@ func TestWatchTerm(t *testing.T) {
 			joined := make(chan struct{})
 			go func() {
 				defer close(joined)
-				e.queue.Run(ctx, e.client.BatchV1().Jobs(namespace), func(error) {})
+				e.queue.Run(ctx, func(error) {})
 			}()
 			synctest.Wait()
 			if stream == nil || stream.IsStopped() {
@@ -131,7 +132,7 @@ func TestCoalesceDuringPass(t *testing.T) {
 		defer cancel()
 		passes := 0
 		var block chan struct{}
-		go e.queue.Run(ctx, e.client.BatchV1().Jobs(namespace), func(error) {
+		go e.queue.Run(ctx, func(error) {
 			passes++
 			if block != nil {
 				select {
@@ -187,14 +188,14 @@ func TestSlowInitialList(t *testing.T) {
 		const first, second = "example-org/initial", "example-org/later"
 		e.manual(first, nil)
 		client := &slowListClient{&interleavingClient{Interface: e.client, JobInterface: e.client.BatchV1().Jobs(namespace)}, make(chan struct{})}
-		q := job.New(client, namespace, nil, e.tokens, 1, e.metrics)
+		q := job.New(runner.New(client, namespace, e.client.BatchV1().Jobs(namespace), nil, e.tokens), e.tokens, 1, e.metrics)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		defer close(client.release)
 		joined := make(chan struct{})
 		go func() {
 			defer close(joined)
-			q.Run(ctx, e.client.BatchV1().Jobs(namespace), func(error) {})
+			q.Run(ctx, func(error) {})
 		}()
 		synctest.Wait()
 		if e.running(first) != 1 {
@@ -228,7 +229,7 @@ func TestRelistAfterExpiredWatch(t *testing.T) {
 		})
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		go e.queue.Run(ctx, e.client.BatchV1().Jobs(namespace), func(error) {})
+		go e.queue.Run(ctx, func(error) {})
 		synctest.Wait()
 		const repo = "example-org/missed"
 		e.manual(repo, nil)

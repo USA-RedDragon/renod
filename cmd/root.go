@@ -19,6 +19,7 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/filter"
 	"github.com/USA-RedDragon/renovate-server/internal/github"
 	"github.com/USA-RedDragon/renovate-server/internal/job"
+	"github.com/USA-RedDragon/renovate-server/internal/kubernetes/runner"
 	"github.com/USA-RedDragon/renovate-server/internal/leader"
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
@@ -101,14 +102,14 @@ func namespace(cfg *config.Config) (string, error) {
 }
 
 type jobQueue struct {
-	*job.Queue
+	*job.Controller
 	client    kubernetes.Interface
-	watchJobs batchclient.JobInterface
+	checkAPI  func(context.Context) error
 	namespace string
 }
 
-func newQueue(cfg *config.Config, tokens job.Credentials, m *metrics.Metrics) (*jobQueue, error) {
-	template, err := job.LoadTemplate(cfg.Jobs.Template, github.Platform(cfg.GitHub.Endpoint))
+func newQueue(cfg *config.Config, tokens *github.Client, m *metrics.Metrics) (*jobQueue, error) {
+	template, err := runner.LoadTemplate(cfg.Jobs.Template, github.Platform(cfg.GitHub.Endpoint))
 	if err != nil {
 		return nil, err
 	}
@@ -131,11 +132,12 @@ func newQueue(cfg *config.Config, tokens job.Credentials, m *metrics.Metrics) (*
 	if err != nil {
 		return nil, fmt.Errorf("failed to create the Kubernetes client: %w", err)
 	}
+	backend := runner.New(client, ns, watchClient.Jobs(ns), template, tokens)
 	return &jobQueue{
-		Queue:     job.New(client, ns, template, tokens, cfg.Jobs.Concurrency, m),
-		client:    client,
-		watchJobs: watchClient.Jobs(ns),
-		namespace: ns,
+		Controller: job.New(backend, tokens, cfg.Jobs.Concurrency, m),
+		client:     client,
+		checkAPI:   backend.CheckAPI,
+		namespace:  ns,
 	}, nil
 }
 
@@ -173,7 +175,7 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 		Secret: cfg.GitHub.WebhookSecret, Filter: f, List: gh.InstallationRepositories,
 		AppBotID: gh.AppBotID, IgnoreBots: cfg.GitHub.IgnoreBots,
 	}, enqueueFor(q, queue.TriggerWebhook), m)
-	srv := server.New(cfg.HTTP.Bind, cfg.HTTP.Port, hook, registry, q.CheckAPI)
+	srv := server.New(cfg.HTTP.Bind, cfg.HTTP.Port, hook, registry, q.checkAPI)
 
 	ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -186,7 +188,7 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 				sweeper := sweep.New(gh, f, enqueueFor(q, queue.TriggerSchedule), m)
 				workers.Go(func() { sweeper.Run(term, cfg.Schedule.Interval) })
 			}
-			q.Run(term, q.watchJobs, func(err error) {
+			q.Run(term, func(err error) {
 				if err != nil {
 					slog.Error("Queue pass failed", "error", err)
 				}

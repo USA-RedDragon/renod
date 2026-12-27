@@ -1,4 +1,4 @@
-package job_test
+package runner_test
 
 import (
 	"context"
