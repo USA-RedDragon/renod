@@ -21,8 +21,8 @@ func (q *Queue) readToken(ctx context.Context, job *batchv1.Job) (*corev1.Secret
 		return nil, fmt.Errorf("unexpected Secret %s", job.Name)
 	}
 	owner := secret.OwnerReferences[0]
-	if owner.APIVersion != "batch/v1" || owner.Kind != "Job" || owner.UID != job.UID || owner.Name != job.Name {
-		return nil, fmt.Errorf("Secret %s belongs to a different Job", job.Name)
+	if owner.APIVersion != "batch/v1" || owner.Kind != jobKind || owner.UID != job.UID || owner.Name != job.Name {
+		return nil, fmt.Errorf("unexpected owner of Secret %s", job.Name)
 	}
 	return secret, nil
 }
@@ -58,14 +58,10 @@ func (q *Queue) replaceToken(ctx context.Context, job *batchv1.Job, secret *core
 	*job = *fenced
 	secret.ResourceVersion = previous.ResourceVersion
 	secret.UID = previous.UID
-	stored, err := q.secrets.Update(ctx, secret, metav1.UpdateOptions{})
-	if err != nil {
-		return nil, err
-	}
-	if old := string(previous.Data[tokenKey]); old != "" && old != string(stored.Data[tokenKey]) {
+	if old := string(previous.Data[tokenKey]); old != "" && old != string(secret.Data[tokenKey]) {
 		q.tokens.DiscardToken(ctx, old)
 	}
-	return stored, nil
+	return q.secrets.Update(ctx, secret, metav1.UpdateOptions{})
 }
 
 func (q *Queue) dropJob(ctx context.Context, job *batchv1.Job) error {

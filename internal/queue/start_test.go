@@ -20,6 +20,8 @@ import (
 	clienttesting "k8s.io/client-go/testing"
 )
 
+const previousToken = "previous"
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
@@ -104,12 +106,9 @@ func TestRejectedStartRemovesSecret(t *testing.T) {
 	}
 }
 
-func TestRefreshTokenAfterRestart(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t, 1)
-	e.enqueue(recoveryRepo, queue.TriggerManual, queue.Queued)
+func (e *env) seedPreviousToken() {
+	e.t.Helper()
 	job := e.jobs(recoveryRepo)[0]
-	secrets := e.client.CoreV1().Secrets(namespace)
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            job.Name,
@@ -117,18 +116,27 @@ func TestRefreshTokenAfterRestart(t *testing.T) {
 			Labels:          map[string]string{"app.kubernetes.io/managed-by": "renovate-server"},
 			OwnerReferences: []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: job.Name, UID: job.UID}},
 		},
-		Data: map[string][]byte{"token": []byte("previous")},
+		Data: map[string][]byte{"token": []byte(previousToken)},
 	}
-	if _, err := secrets.Create(t.Context(), secret, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
+	if _, err := e.client.CoreV1().Secrets(namespace).Create(e.t.Context(), secret, metav1.CreateOptions{}); err != nil {
+		e.t.Fatal(err)
 	}
+}
+
+func TestRefreshTokenAfterRestart(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 1)
+	e.enqueue(recoveryRepo, queue.TriggerManual, queue.Queued)
+	job := e.jobs(recoveryRepo)[0]
+	secrets := e.client.CoreV1().Secrets(namespace)
+	e.seedPreviousToken()
 	e.restart(manifest, 1)
 	e.reconcile()
 	got, err := secrets.Get(t.Context(), job.Name, metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(e.tokens.revoked) != 1 || e.tokens.revoked[0] != "previous" {
+	if len(e.tokens.revoked) != 1 || e.tokens.revoked[0] != previousToken {
 		t.Fatal("superseded token not revoked")
 	}
 	if string(got.Data["token"]) != "token-of-"+recoveryRepo || e.running(recoveryRepo) != 1 {
@@ -193,6 +201,7 @@ func TestUnstoredTokenRevoked(t *testing.T) {
 		t.Fatal("unpublished token forgotten")
 	}
 }
+
 func TestAmbiguousStartThenInstallationRemoved(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 1)
@@ -206,5 +215,26 @@ func TestAmbiguousStartThenInstallationRemoved(t *testing.T) {
 	e.reconcile()
 	if len(e.tokens.revoked) != 1 || len(e.jobs(recoveryRepo)) != 0 {
 		t.Fatal("dropped Job left a token behind")
+	}
+}
+
+func TestLostReplacementResponse(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 1)
+	e.enqueue(recoveryRepo, queue.TriggerManual, queue.Queued)
+	e.seedPreviousToken()
+	e.client.PrependReactor("update", "secrets", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		update, ok := a.(clienttesting.UpdateAction)
+		if !ok {
+			t.Fatal("expected Secret update")
+		}
+		if err := e.client.Tracker().Update(a.GetResource(), update.GetObject(), namespace); err != nil {
+			t.Fatal(err)
+		}
+		return true, nil, io.ErrUnexpectedEOF
+	})
+	e.restart(manifest, 1)
+	if err := e.queue.Reconcile(t.Context()); err == nil || len(e.tokens.revoked) != 2 || e.tokens.revoked[0] != previousToken || e.tokens.revoked[1] != "token-of-"+recoveryRepo {
+		t.Fatal("lost a token on unconfirmed replacement")
 	}
 }

@@ -18,6 +18,7 @@ import (
 )
 
 const (
+	jobKind       = "Job"
 	containerName = "renovate"
 	tokenKey      = "token"
 
@@ -70,7 +71,7 @@ func ParseTemplate(data []byte, endpoint string) (*Template, error) {
 	if err := yaml.UnmarshalStrict(data, &job); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidTemplate, err)
 	}
-	if job.Kind != "Job" || job.APIVersion != "batch/v1" {
+	if job.Kind != jobKind || job.APIVersion != "batch/v1" {
 		return nil, fmt.Errorf("%w: want kind Job of batch/v1", ErrInvalidTemplate)
 	}
 	index := renovateContainer(&job)
@@ -147,7 +148,7 @@ func tokenSecret(job *batchv1.Job, token string) *corev1.Secret {
 			Annotations: map[string]string{annotationExpiry: time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)},
 			Labels:      map[string]string{labelManagedBy: managedBy},
 			OwnerReferences: []metav1.OwnerReference{
-				{APIVersion: "batch/v1", Kind: "Job", Name: job.Name, UID: job.UID},
+				{APIVersion: "batch/v1", Kind: jobKind, Name: job.Name, UID: job.UID},
 			},
 		},
 		Data: map[string][]byte{tokenKey: []byte(token)},
