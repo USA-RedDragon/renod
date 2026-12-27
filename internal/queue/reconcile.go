@@ -11,6 +11,7 @@ import (
 
 	"github.com/USA-RedDragon/renovate-server/internal/github"
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -29,7 +30,7 @@ func (q *Queue) start(ctx context.Context, job *batchv1.Job) error {
 	if errors.Is(err, github.ErrNotInstalled) {
 		slog.Warn("Dropped a run: the GitHub App cannot access the repository", "repository", repository)
 		policy := metav1.DeletePropagationBackground
-		if err := q.jobs.Delete(ctx, job.Name, metav1.DeleteOptions{PropagationPolicy: &policy}); err != nil && !apierrors.IsNotFound(err) {
+		if err := q.jobs.Delete(ctx, job.Name, metav1.DeleteOptions{PropagationPolicy: &policy, Preconditions: &metav1.Preconditions{UID: &job.UID, ResourceVersion: &job.ResourceVersion}}); err != nil && !apierrors.IsNotFound(err) {
 			return fmt.Errorf("delete Job %s: %w", job.Name, err)
 		}
 		return err
@@ -45,38 +46,62 @@ func (q *Queue) start(ctx context.Context, job *batchv1.Job) error {
 	if err != nil {
 		return fmt.Errorf("store the token of Job %s: %w", job.Name, err)
 	}
+	return q.resume(ctx, job, stored)
+}
+
+func (q *Queue) resume(ctx context.Context, job *batchv1.Job, stored *corev1.Secret) error {
 	// Keep the TTL controller from deleting rerun requests during an outage.
-	patch := map[string]any{"spec": map[string]any{"suspend": false, "ttlSecondsAfterFinished": nil}}
+	metadata := map[string]any{"resourceVersion": job.ResourceVersion}
 	if ttl := job.Spec.TTLSecondsAfterFinished; ttl != nil {
-		patch["metadata"] = map[string]any{"annotations": map[string]string{annotationTTL: fmt.Sprint(*ttl)}}
+		metadata["annotations"] = map[string]string{annotationTTL: fmt.Sprint(*ttl)}
 	}
-	updated, err := q.patch(ctx, job.Name, patch)
-	if err != nil {
-		current, readErr := q.jobs.Get(ctx, job.Name, metav1.GetOptions{})
-		if readErr != nil {
-			return errors.Join(errStartUnknown, err, readErr)
-		}
-		if current.UID != job.UID {
-			return errors.Join(errStartUnknown, err)
-		}
-		if state, _ := jobState(current); state == stateQueued {
-			// A transport error may still be in flight. Only remove a token we
-			// wrote when the API server definitively rejected the start.
-			if !apierrors.IsForbidden(err) && !apierrors.IsInvalid(err) && !apierrors.IsUnauthorized(err) && !apierrors.IsConflict(err) {
-				return errors.Join(errStartUnknown, err)
-			}
-			opts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &stored.UID, ResourceVersion: &stored.ResourceVersion}}
-			if cleanup := q.secrets.Delete(ctx, job.Name, opts); cleanup != nil && !apierrors.IsNotFound(cleanup) {
-				return errors.Join(err, fmt.Errorf("delete Secret %s: %w", job.Name, cleanup))
-			}
+	patch := map[string]any{"metadata": metadata, "spec": map[string]any{"suspend": false, "ttlSecondsAfterFinished": nil}}
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		updated = current
+		updated, err := q.patch(ctx, job.Name, patch)
+		if err == nil {
+			q.recordStart(updated)
+			return nil
+		}
+		current, readErr := q.jobs.Get(ctx, job.Name, metav1.GetOptions{})
+		if readErr != nil || current.UID != job.UID {
+			return errors.Join(errStartUnknown, err, readErr)
+		}
+		if state, _ := jobState(current); state != stateQueued {
+			if !apierrors.IsConflict(err) {
+				q.recordStart(current)
+			}
+			return nil
+		}
+		// The Job controller can add a Suspended condition while we mint the token.
+		if apierrors.IsConflict(err) && attempt == 0 {
+			metadata["resourceVersion"] = current.ResourceVersion
+			continue
+		}
+		return q.rejectedStart(ctx, stored, err)
 	}
-	trigger := updated.Annotations[annotationTrigger]
+}
+
+func (q *Queue) rejectedStart(ctx context.Context, stored *corev1.Secret, err error) error {
+	// A transport error may still be in flight. Only remove a token we
+	// wrote when the API server definitively rejected the start.
+	if !apierrors.IsForbidden(err) && !apierrors.IsInvalid(err) && !apierrors.IsUnauthorized(err) && !apierrors.IsConflict(err) {
+		return errors.Join(errStartUnknown, err)
+	}
+	opts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &stored.UID, ResourceVersion: &stored.ResourceVersion}}
+	if cleanup := q.secrets.Delete(ctx, stored.Name, opts); cleanup != nil && !apierrors.IsNotFound(cleanup) {
+		return errors.Join(err, fmt.Errorf("delete Secret %s: %w", stored.Name, cleanup))
+	}
+	return err
+}
+
+func (q *Queue) recordStart(job *batchv1.Job) {
+	repository := job.Annotations[annotationRepository]
+	trigger := job.Annotations[annotationTrigger]
 	q.metrics.RunsStarted.WithLabelValues(trigger).Inc()
 	slog.Info("Run started", "repository", repository, "job", job.Name, "trigger", trigger)
-	return nil
 }
 
 func compareQueued(a, b *batchv1.Job) int {
@@ -123,6 +148,11 @@ func (q *Queue) Reconcile(ctx context.Context) error {
 		}
 	}
 
+	return errors.Join(append(errs, q.dispatch(ctx, jobs))...)
+}
+
+func (q *Queue) dispatch(ctx context.Context, jobs []batchv1.Job) error {
+	var errs []error
 	var queued []*batchv1.Job
 	blocked := map[string]bool{}
 	count := 0

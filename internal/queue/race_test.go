@@ -22,7 +22,8 @@ type interleavingClient struct {
 	kubernetes.Interface
 	batchclient.BatchV1Interface
 	batchclient.JobInterface
-	afterList func()
+	afterList   func()
+	beforePatch func()
 }
 
 func (c *interleavingClient) BatchV1() batchclient.BatchV1Interface { return c }
@@ -37,6 +38,10 @@ func (c *interleavingClient) List(ctx context.Context, opts metav1.ListOptions) 
 }
 
 func (c *interleavingClient) Patch(ctx context.Context, name string, pt types.PatchType, data []byte, opts metav1.PatchOptions, subresources ...string) (*batchv1.Job, error) {
+	if f := c.beforePatch; f != nil {
+		c.beforePatch = nil
+		f()
+	}
 	var patch batchv1.Job
 	if err := json.Unmarshal(data, &patch); err != nil {
 		return nil, err
@@ -57,7 +62,7 @@ func (e *env) manual(repo string, afterList func()) {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	c := &interleavingClient{e.client, e.client.BatchV1(), e.client.BatchV1().Jobs(namespace), afterList}
+	c := &interleavingClient{e.client, e.client.BatchV1(), e.client.BatchV1().Jobs(namespace), afterList, nil}
 	other := queue.New(c, namespace, tmpl, nil, 1, e.metrics)
 	if _, err := other.Enqueue(e.t.Context(), repo, queue.TriggerManual); err != nil {
 		e.t.Fatal(err)
@@ -130,7 +135,7 @@ func TestHandoverDuringSettle(t *testing.T) {
 	e.reconcile()
 	e.enqueue(recoveryRepo, queue.TriggerManual, queue.Rerun)
 	e.finish(recoveryRepo, batchv1.JobComplete)
-	client := &interleavingClient{e.client, e.client.BatchV1(), e.client.BatchV1().Jobs(namespace), e.reconcile}
+	client := &interleavingClient{e.client, e.client.BatchV1(), e.client.BatchV1().Jobs(namespace), e.reconcile, nil}
 	tmpl, err := queue.ParseTemplate([]byte(manifest), "")
 	if err != nil {
 		t.Fatal(err)
@@ -155,7 +160,7 @@ func TestCanceledLeaderDoesNotStart(t *testing.T) {
 	e.enqueue(recoveryRepo, queue.TriggerManual, queue.Queued)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	client := &interleavingClient{e.client, e.client.BatchV1(), e.client.BatchV1().Jobs(namespace), cancel}
+	client := &interleavingClient{e.client, e.client.BatchV1(), e.client.BatchV1().Jobs(namespace), cancel, nil}
 	old := queue.New(client, namespace, nil, e.tokens, 1, e.metrics)
 	if err := old.Reconcile(ctx); !errors.Is(err, context.Canceled) || len(e.tokens.minted) != 0 {
 		t.Fatalf("leader canceled after list: err=%v, minted=%d", err, len(e.tokens.minted))
@@ -163,5 +168,30 @@ func TestCanceledLeaderDoesNotStart(t *testing.T) {
 	e.reconcile()
 	if e.running(recoveryRepo) != 1 {
 		t.Error("successor failed to start job")
+	}
+}
+func TestHandoverDuringStart(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 1)
+	e.enqueue(recoveryRepo, queue.TriggerManual, queue.Queued)
+	jobs := e.client.BatchV1().Jobs(namespace)
+	setVersion := func(rv string) {
+		job := e.jobs(recoveryRepo)[0]
+		job.ResourceVersion = rv
+		if _, err := jobs.Update(t.Context(), &job, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setVersion("1")
+	client := &interleavingClient{e.client, e.client.BatchV1(), jobs, nil, func() {
+		e.reconcile()
+		setVersion("2")
+	}}
+	old := queue.New(client, namespace, nil, e.tokens, 1, e.metrics)
+	if err := old.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if e.running(recoveryRepo) != 1 || testutil.ToFloat64(e.metrics.RunsStarted.WithLabelValues(string(queue.TriggerManual))) != 1 {
+		t.Error("late unsuspend counted a second start")
 	}
 }
