@@ -177,10 +177,10 @@ func TestCanceledLeaderDoesNotStart(t *testing.T) {
 func TestHandoverDuringStart(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 1)
-	e.enqueue(recoveryRepo, queue.TriggerManual, queue.Queued)
+	e.enqueue(metricRepo, queue.TriggerManual, queue.Queued)
 	jobs := e.client.BatchV1().Jobs(namespace)
 	setVersion := func(rv string) {
-		job := e.jobs(recoveryRepo)[0]
+		job := e.jobs(metricRepo)[0]
 		job.ResourceVersion = rv
 		if _, err := jobs.Update(t.Context(), &job, metav1.UpdateOptions{}); err != nil {
 			t.Fatal(err)
@@ -195,7 +195,8 @@ func TestHandoverDuringStart(t *testing.T) {
 	if err := old.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if e.running(recoveryRepo) != 1 || testutil.ToFloat64(e.metrics.RunsStarted.WithLabelValues(string(queue.TriggerManual))) != 1 {
+	if e.running(metricRepo) != 1 || testutil.ToFloat64(e.metrics.RunsStarted.WithLabelValues(string(queue.TriggerManual))) != 1 {
 		t.Error("late unsuspend counted a second start")
 	}
+	e.assertMetric(waitSeconds+"_count", "1")
 }
