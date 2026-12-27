@@ -1,4 +1,4 @@
-package queue
+package job
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	batchv1 "k8s.io/api/batch/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -54,7 +55,7 @@ func (q *Queue) settle(ctx context.Context, name string, deadline time.Time) err
 	}
 	defer q.unlock()
 	if settled == "" {
-		if rerun := Trigger(job.Annotations[annotationRerun]); rerun != "" {
+		if rerun := queue.Trigger(job.Annotations[annotationRerun]); rerun != "" {
 			if _, err := q.enqueueLocked(ctx, job.Annotations[annotationRepository], rerun, job); err != nil {
 				return errors.Join(cleanupErr, err)
 			}

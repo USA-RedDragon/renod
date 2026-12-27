@@ -1,4 +1,4 @@
-package queue_test
+package job_test
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/USA-RedDragon/renovate-server/internal/job"
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	batchv1 "k8s.io/api/batch/v1"
@@ -59,12 +60,12 @@ func (c *interleavingClient) Patch(ctx context.Context, name string, pt types.Pa
 
 func (e *env) manual(repo string, afterList func()) {
 	e.t.Helper()
-	tmpl, err := queue.ParseTemplate([]byte(manifest), testPlatform())
+	tmpl, err := job.ParseTemplate([]byte(manifest), testPlatform())
 	if err != nil {
 		e.t.Fatal(err)
 	}
 	c := &interleavingClient{e.client, e.client.BatchV1(), e.client.BatchV1().Jobs(namespace), afterList, nil}
-	other := queue.New(c, namespace, tmpl, nil, 1, e.metrics)
+	other := job.New(c, namespace, tmpl, nil, 1, e.metrics)
 	if _, err := other.Enqueue(e.t.Context(), repo, queue.TriggerManual); err != nil {
 		e.t.Fatal(err)
 	}
@@ -137,11 +138,11 @@ func TestHandoverDuringSettle(t *testing.T) {
 	e.enqueue(recoveryRepo, queue.TriggerManual, queue.Rerun)
 	e.finish(recoveryRepo, batchv1.JobComplete)
 	client := &interleavingClient{e.client, e.client.BatchV1(), e.client.BatchV1().Jobs(namespace), e.reconcile, nil}
-	tmpl, err := queue.ParseTemplate([]byte(manifest), testPlatform())
+	tmpl, err := job.ParseTemplate([]byte(manifest), testPlatform())
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := queue.New(client, namespace, tmpl, e.tokens, 1, e.metrics)
+	old := job.New(client, namespace, tmpl, e.tokens, 1, e.metrics)
 	if err := old.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +163,7 @@ func TestCanceledLeaderDoesNotStart(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	client := &interleavingClient{e.client, e.client.BatchV1(), e.client.BatchV1().Jobs(namespace), cancel, nil}
-	old := queue.New(client, namespace, nil, e.tokens, 1, e.metrics)
+	old := job.New(client, namespace, nil, e.tokens, 1, e.metrics)
 	if err := old.Reconcile(ctx); !errors.Is(err, context.Canceled) || len(e.tokens.minted) != 0 {
 		t.Fatalf("leader canceled after list: err=%v, minted=%d", err, len(e.tokens.minted))
 	}
@@ -189,7 +190,7 @@ func TestHandoverDuringStart(t *testing.T) {
 		e.reconcile()
 		setVersion("2")
 	}}
-	old := queue.New(client, namespace, nil, e.tokens, 1, e.metrics)
+	old := job.New(client, namespace, nil, e.tokens, 1, e.metrics)
 	if err := old.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}

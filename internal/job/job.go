@@ -1,4 +1,4 @@
-package queue
+package job
 
 import (
 	"crypto/sha256"
@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -105,7 +106,7 @@ func renovateContainer(job *batchv1.Job) int {
 
 // build returns the suspended Job of one run. The token comes from a Secret
 // with the same name, which is created when the Job starts.
-func (t *Template) build(repository, name string, trigger Trigger, now time.Time) *batchv1.Job {
+func (t *Template) build(repository, name string, trigger queue.Trigger, now time.Time) *batchv1.Job {
 	job := t.job.DeepCopy()
 	hash := repositoryHash(repository)
 	job.Name = name

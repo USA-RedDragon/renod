@@ -36,6 +36,13 @@ func TestPackageBoundaries(t *testing.T) {
 		if err := dec.Decode(&p); err != nil {
 			t.Fatal(err)
 		}
+		if p.ImportPath == internal+"queue" {
+			for _, dep := range p.Imports {
+				if !slices.Contains([]string{"slices", "time", "cmp", "sort"}, dep) {
+					t.Errorf("queue must stay pure: unexpected import %s", dep)
+				}
+			}
+		}
 		switch p.ImportPath {
 		case module + "/cmd":
 			direct = slices.Contains(p.Imports, provider) && dependsOn(p, provider)

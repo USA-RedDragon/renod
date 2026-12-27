@@ -18,6 +18,7 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/config"
 	"github.com/USA-RedDragon/renovate-server/internal/filter"
 	"github.com/USA-RedDragon/renovate-server/internal/github"
+	"github.com/USA-RedDragon/renovate-server/internal/job"
 	"github.com/USA-RedDragon/renovate-server/internal/leader"
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
@@ -100,14 +101,14 @@ func namespace(cfg *config.Config) (string, error) {
 }
 
 type jobQueue struct {
-	*queue.Queue
+	*job.Queue
 	client    kubernetes.Interface
 	watchJobs batchclient.JobInterface
 	namespace string
 }
 
-func newQueue(cfg *config.Config, tokens queue.Credentials, m *metrics.Metrics) (*jobQueue, error) {
-	template, err := queue.LoadTemplate(cfg.Jobs.Template, github.Platform(cfg.GitHub.Endpoint))
+func newQueue(cfg *config.Config, tokens job.Credentials, m *metrics.Metrics) (*jobQueue, error) {
+	template, err := job.LoadTemplate(cfg.Jobs.Template, github.Platform(cfg.GitHub.Endpoint))
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +132,7 @@ func newQueue(cfg *config.Config, tokens queue.Credentials, m *metrics.Metrics) 
 		return nil, fmt.Errorf("failed to create the Kubernetes client: %w", err)
 	}
 	return &jobQueue{
-		Queue:     queue.New(client, ns, template, tokens, cfg.Jobs.Concurrency, m),
+		Queue:     job.New(client, ns, template, tokens, cfg.Jobs.Concurrency, m),
 		client:    client,
 		watchJobs: watchClient.Jobs(ns),
 		namespace: ns,

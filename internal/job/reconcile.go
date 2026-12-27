@@ -1,15 +1,14 @@
-package queue
+package job
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"sync"
 	"time"
 
+	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -115,21 +114,29 @@ func (q *Queue) recordStart(job *batchv1.Job) {
 	slog.Info("Run started", "repository", repository, "job", job.Name, "trigger", trigger)
 }
 
-func compareQueued(a, b *batchv1.Job) int {
-	urgency := func(job *batchv1.Job) int {
-		if Trigger(job.Annotations[annotationTrigger]).urgent() {
-			return 0
+func entries(jobs []batchv1.Job) []queue.Entry {
+	result := make([]queue.Entry, len(jobs))
+	for i := range jobs {
+		j := &jobs[i]
+		e := &result[i]
+		e.Key = j.Labels[labelRepository]
+		e.Trigger = queue.Trigger(j.Annotations[annotationTrigger])
+		switch state, _ := jobState(j); state {
+		case stateQueued:
+			e.State = queue.Waiting
+			queuedAt, err := time.Parse(time.RFC3339Nano, j.Annotations[annotationQueuedAt])
+			if err != nil {
+				queuedAt = j.CreationTimestamp.Time
+			}
+			e.QueuedAt = queuedAt
+		case stateRunning:
+			e.State = queue.Running
+		case stateFinished:
+			e.State = queue.Finished
+			e.PendingRerun = j.Annotations[annotationSettled] == "" && j.Annotations[annotationRerun] != ""
 		}
-		return 1
 	}
-	queuedAt := func(job *batchv1.Job) time.Time {
-		at, err := time.Parse(time.RFC3339Nano, job.Annotations[annotationQueuedAt])
-		if err != nil {
-			return job.CreationTimestamp.Time
-		}
-		return at
-	}
-	return cmp.Or(cmp.Compare(urgency(a), urgency(b)), queuedAt(a).Compare(queuedAt(b)))
+	return result
 }
 
 // Reconcile settles finished Jobs and starts waiting ones up to the
@@ -163,56 +170,32 @@ func (q *Queue) Reconcile(ctx context.Context) error {
 	return errors.Join(append(errs, q.dispatch(ctx, jobs))...)
 }
 
-func (q *Queue) dispatchState(jobs []batchv1.Job) ([]*batchv1.Job, map[string]bool, int) {
-	var queued []*batchv1.Job
-	blocked := map[string]bool{}
-	count := 0
-	waiting := map[types.UID]bool{}
-	for i := range jobs {
-		switch s, _ := jobState(&jobs[i]); s {
-		case stateQueued:
-			queued = append(queued, &jobs[i])
-			waiting[jobs[i].UID] = true
-		case stateRunning:
-			blocked[jobs[i].Labels[labelRepository]] = true
-			count++
-		case stateFinished:
-			if jobs[i].Annotations[annotationSettled] == cleanupPending {
-				waiting[jobs[i].UID] = true
-			}
-			// Starting a successor before its predecessor is settled can replay
-			// the same rerun on the next pass.
-			if jobs[i].Annotations[annotationSettled] == "" && jobs[i].Annotations[annotationRerun] != "" {
-				blocked[jobs[i].Labels[labelRepository]] = true
-			}
-		}
-	}
-	for uid := range q.retryAt {
-		if !waiting[uid] {
-			delete(q.retryAt, uid)
-		}
-	}
-	return queued, blocked, count
-}
-
 func (q *Queue) dispatch(ctx context.Context, jobs []batchv1.Job) error {
+	values := entries(jobs)
+	waiting := map[types.UID]bool{}
+	for i, e := range values {
+		if e.State == queue.Waiting || (e.State == queue.Finished && jobs[i].Annotations[annotationSettled] == cleanupPending) {
+			waiting[jobs[i].UID] = true
+		}
+	}
+	for id := range q.retryAt {
+		if !waiting[id] {
+			delete(q.retryAt, id)
+		}
+	}
 	var errs []error
-	queued, blocked, count := q.dispatchState(jobs)
-	slices.SortStableFunc(queued, compareQueued)
-	left := len(queued)
-	for _, job := range queued {
+	plan := queue.NewPlan(values, q.concurrency)
+	for i, ok := plan.Next(); ok; i, ok = plan.Next() {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if count >= q.concurrency {
-			break
-		}
-		if blocked[job.Labels[labelRepository]] || time.Now().Before(q.retryAt[job.UID]) {
+		job := &jobs[i]
+		if time.Now().Before(q.retryAt[job.UID]) {
 			continue
 		}
 		err := q.start(ctx, job)
 		if errors.Is(err, vcs.ErrNotAccessible) {
-			left--
+			plan.Dropped()
 			continue
 		}
 		if err != nil {
@@ -224,12 +207,10 @@ func (q *Queue) dispatch(ctx context.Context, jobs []batchv1.Job) error {
 			}
 			continue
 		}
-		blocked[job.Labels[labelRepository]] = true
-		count++
-		left--
+		plan.Started(i)
 	}
-	q.metrics.Queued.Set(float64(left))
-	q.metrics.Running.Set(float64(count))
+	q.metrics.Queued.Set(float64(plan.Waiting()))
+	q.metrics.Running.Set(float64(plan.Running()))
 	return errors.Join(append(errs, ctx.Err())...)
 }
 

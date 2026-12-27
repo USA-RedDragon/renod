@@ -1,4 +1,4 @@
-package queue_test
+package job_test
 
 import (
 	"errors"

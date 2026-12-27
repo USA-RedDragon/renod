@@ -1,4 +1,4 @@
-package queue_test
+package job_test
 
 import (
 	"errors"
@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/USA-RedDragon/renovate-server/internal/job"
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -47,7 +48,7 @@ func TestStartPatchDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	q := queue.New(client, namespace, nil, e.tokens, 1, e.metrics)
+	q := job.New(client, namespace, nil, e.tokens, 1, e.metrics)
 	if err := q.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}

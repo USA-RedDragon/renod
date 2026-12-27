@@ -1,4 +1,4 @@
-package queue_test
+package job_test
 
 import (
 	"context"
@@ -7,7 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renovate-server/internal/job"
 	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
@@ -187,7 +187,7 @@ func TestSlowInitialList(t *testing.T) {
 		const first, second = "example-org/initial", "example-org/later"
 		e.manual(first, nil)
 		client := &slowListClient{&interleavingClient{Interface: e.client, JobInterface: e.client.BatchV1().Jobs(namespace)}, make(chan struct{})}
-		q := queue.New(client, namespace, nil, e.tokens, 1, e.metrics)
+		q := job.New(client, namespace, nil, e.tokens, 1, e.metrics)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		defer close(client.release)

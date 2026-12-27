@@ -1,10 +1,11 @@
-package queue_test
+package job_test
 
 import (
 	"errors"
 	"strings"
 	"testing"
 
+	"github.com/USA-RedDragon/renovate-server/internal/job"
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	"github.com/prometheus/client_golang/prometheus"
@@ -20,12 +21,12 @@ const recoveryRepo = "test/recovery"
 
 func (e *env) restart(text string, limit int) {
 	e.t.Helper()
-	tmpl, err := queue.ParseTemplate([]byte(text), testPlatform())
+	tmpl, err := job.ParseTemplate([]byte(text), testPlatform())
 	if err != nil {
 		e.t.Fatal(err)
 	}
 	e.metrics = metrics.New(prometheus.NewRegistry())
-	e.queue = queue.New(e.client, namespace, tmpl, e.tokens, limit, e.metrics)
+	e.queue = job.New(e.client, namespace, tmpl, e.tokens, limit, e.metrics)
 }
 
 func TestTTLAfterRestart(t *testing.T) {
