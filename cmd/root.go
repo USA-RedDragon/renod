@@ -2,15 +2,41 @@
 package cmd
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
+	"os/signal"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
 
 	"github.com/USA-RedDragon/configulator/v2"
 	"github.com/USA-RedDragon/renovate-server/internal/config"
+	"github.com/USA-RedDragon/renovate-server/internal/filter"
+	"github.com/USA-RedDragon/renovate-server/internal/github"
+	"github.com/USA-RedDragon/renovate-server/internal/metrics"
+	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renovate-server/internal/server"
+	"github.com/USA-RedDragon/renovate-server/internal/sweep"
+	"github.com/USA-RedDragon/renovate-server/internal/webhook"
 	"github.com/lmittmann/tint"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/spf13/cobra"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/clientcmd"
 )
+
+const (
+	namespaceFile = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
+	apiTimeout    = 30 * time.Second
+)
+
+var errNoNamespace = errors.New("kubernetes.namespace is required outside a pod")
 
 // NewCommand returns the root command.
 func NewCommand(version, commit string) *cobra.Command {
@@ -59,10 +85,90 @@ func setupLogger(level config.LogLevel) {
 	slog.SetDefault(slog.New(tint.NewTextHandler(os.Stderr, &tint.Options{Level: l})))
 }
 
+func namespace(cfg *config.Config) (string, error) {
+	if cfg.Kubernetes.Namespace != "" {
+		return cfg.Kubernetes.Namespace, nil
+	}
+	data, err := os.ReadFile(namespaceFile)
+	if err != nil {
+		return "", errNoNamespace
+	}
+	return strings.TrimSpace(string(data)), nil
+}
+
+func newQueue(cfg *config.Config, tokens queue.TokenSource, m *metrics.Metrics) (*queue.Queue, error) {
+	template, err := queue.LoadTemplate(cfg.Jobs.Template, cfg.GitHub.Endpoint)
+	if err != nil {
+		return nil, err
+	}
+	ns, err := namespace(cfg)
+	if err != nil {
+		return nil, err
+	}
+	restConfig, err := clientcmd.BuildConfigFromFlags("", cfg.Kubernetes.Kubeconfig)
+	if err != nil {
+		return nil, fmt.Errorf("failed to configure the Kubernetes client: %w", err)
+	}
+	restConfig.Timeout = apiTimeout
+	client, err := kubernetes.NewForConfig(restConfig)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create the Kubernetes client: %w", err)
+	}
+	return queue.New(client, ns, template, tokens, cfg.Jobs.Concurrency, m), nil
+}
+
+func newGitHub(cfg *config.Config) (*github.Client, error) {
+	return github.New(cfg.GitHub.Endpoint, cfg.GitHub.AppID, cfg.GitHub.PrivateKey, &http.Client{Timeout: apiTimeout})
+}
+
+func enqueueFor(q *queue.Queue, trigger queue.Trigger) func(context.Context, string) error {
+	return func(ctx context.Context, fullName string) error {
+		_, err := q.Enqueue(ctx, fullName, trigger)
+		return err
+	}
+}
+
 func runRoot(cmd *cobra.Command, _ []string) error {
-	if _, err := loadConfig(cmd); err != nil {
+	cfg, err := loadConfig(cmd)
+	if err != nil {
 		return err
 	}
 	slog.Info("renovate-server", "version", cmd.Annotations["version"], "commit", cmd.Annotations["commit"])
-	return nil
+
+	registry := prometheus.NewRegistry()
+	registry.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+	m := metrics.New(registry)
+	gh, err := newGitHub(cfg)
+	if err != nil {
+		return err
+	}
+	q, err := newQueue(cfg, gh, m)
+	if err != nil {
+		return err
+	}
+	f := filter.New(cfg.Repositories, cfg.Forks)
+	hook := webhook.New(cfg.GitHub.WebhookSecret, f, enqueueFor(q, queue.TriggerWebhook), m)
+	srv := server.New(cfg.HTTP.Bind, cfg.HTTP.Port, hook, registry)
+
+	ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		q.Run(ctx, cfg.Jobs.PollInterval, func(err error) {
+			if err != nil {
+				slog.Error("Queue pass failed", "error", err)
+				return
+			}
+			srv.SetReady()
+		})
+	})
+	if cfg.Schedule.Enabled {
+		sweeper := sweep.New(gh, f, enqueueFor(q, queue.TriggerSchedule), m)
+		wg.Go(func() { sweeper.Run(ctx, cfg.Schedule.Interval) })
+	}
+	err = srv.Run(ctx)
+	stop()
+	wg.Wait()
+	slog.Info("Stopped")
+	return err
 }
