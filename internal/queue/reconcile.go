@@ -144,12 +144,13 @@ func (q *Queue) Reconcile(ctx context.Context) error {
 	}
 	var errs []error
 	settled := false
+	deadline := time.Now().Add(cleanupBudget)
 	for i := range jobs {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if s, _ := jobState(&jobs[i]); s == stateFinished && jobs[i].Annotations[annotationSettled] == "" {
-			errs = append(errs, q.settle(ctx, jobs[i].Name))
+		if s, _ := jobState(&jobs[i]); s == stateFinished && jobs[i].Annotations[annotationSettled] != annotationOn && !time.Now().Before(q.retryAt[jobs[i].UID]) {
+			errs = append(errs, q.settle(ctx, jobs[i].Name, deadline))
 			settled = true
 		}
 	}
@@ -162,8 +163,7 @@ func (q *Queue) Reconcile(ctx context.Context) error {
 	return errors.Join(append(errs, q.dispatch(ctx, jobs))...)
 }
 
-func (q *Queue) dispatch(ctx context.Context, jobs []batchv1.Job) error {
-	var errs []error
+func (q *Queue) dispatchState(jobs []batchv1.Job) ([]*batchv1.Job, map[string]bool, int) {
 	var queued []*batchv1.Job
 	blocked := map[string]bool{}
 	count := 0
@@ -177,6 +177,9 @@ func (q *Queue) dispatch(ctx context.Context, jobs []batchv1.Job) error {
 			blocked[jobs[i].Labels[labelRepository]] = true
 			count++
 		case stateFinished:
+			if jobs[i].Annotations[annotationSettled] == cleanupPending {
+				waiting[jobs[i].UID] = true
+			}
 			// Starting a successor before its predecessor is settled can replay
 			// the same rerun on the next pass.
 			if jobs[i].Annotations[annotationSettled] == "" && jobs[i].Annotations[annotationRerun] != "" {
@@ -189,6 +192,12 @@ func (q *Queue) dispatch(ctx context.Context, jobs []batchv1.Job) error {
 			delete(q.retryAt, uid)
 		}
 	}
+	return queued, blocked, count
+}
+
+func (q *Queue) dispatch(ctx context.Context, jobs []batchv1.Job) error {
+	var errs []error
+	queued, blocked, count := q.dispatchState(jobs)
 	slices.SortStableFunc(queued, compareQueued)
 	left := len(queued)
 	for _, job := range queued {
