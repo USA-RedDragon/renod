@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -97,23 +98,17 @@ func writeJobResponse(t *testing.T, w http.ResponseWriter, payload string) {
 	}
 }
 
-func TestRootReportsListenFailure(t *testing.T) {
-	t.Parallel()
-	kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != jobsPath {
-			t.Errorf("unexpected Kubernetes request %s %s", r.Method, r.URL.Path)
-			http.NotFound(w, r)
-			return
-		}
-		writeJobResponse(t, w, emptyJobs)
-	}))
-	defer kube.Close()
+const leasePath = "/apis/coordination.k8s.io/v1/namespaces/renovate/leases/renovate-server"
+const heldLease = `{"apiVersion":"coordination.k8s.io/v1","kind":"Lease","metadata":{"name":"renovate-server"},"spec":{"holderIdentity":"alice","leaseDurationSeconds":15}}`
+
+func serverCommand(t *testing.T, endpoint string) (*cobra.Command, net.Listener) {
+	t.Helper()
 	var lc net.ListenConfig
 	listener, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+
 	host, port, err := net.SplitHostPort(listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
@@ -122,13 +117,95 @@ func TestRootReportsListenFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := command(t, kube.URL, map[string]string{
+	root := command(t, endpoint, map[string]string{
+		"GITHUB_ENDPOINT":    endpoint,
+		"SCHEDULE_ENABLED":   "true",
 		"HTTP_BIND":          host,
 		"HTTP_PORT":          port,
 		"GITHUB_PRIVATE_KEY": string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})),
 	})
+	return root, listener
+}
+
+func TestRootReportsListenFailure(t *testing.T) {
+	t.Parallel()
+	kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == leasePath {
+			writeJobResponse(t, w, heldLease)
+			return
+		}
+		if r.Method != http.MethodGet || r.URL.Path != jobsPath {
+			t.Errorf("unexpected Kubernetes request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		writeJobResponse(t, w, emptyJobs)
+	}))
+	defer kube.Close()
+	root, listener := serverCommand(t, kube.URL)
+	defer listener.Close()
 	if err := root.Execute(); !errors.Is(err, syscall.EADDRINUSE) {
 		t.Fatalf("command error = %v, want address already in use", err)
+	}
+}
+
+func TestStandbyServesWithoutDispatching(t *testing.T) {
+	t.Parallel()
+	var elections, passes, sweeps atomic.Int32
+	kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case leasePath:
+			elections.Add(1)
+			writeJobResponse(t, w, heldLease)
+		case jobsPath:
+			if r.URL.Query().Get("limit") != "1" {
+				passes.Add(1)
+			}
+			writeJobResponse(t, w, emptyJobs)
+		case "/app/installations":
+			sweeps.Add(1)
+			writeJobResponse(t, w, "[]")
+		default:
+			t.Errorf("unexpected request: %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer kube.Close()
+	root, listener := serverCommand(t, kube.URL)
+	addr := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(root.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- root.ExecuteContext(ctx) }()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for range ticker.C {
+		if ctx.Err() != nil {
+			t.Error("standby did not become ready and join election")
+			break
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/readyz", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			continue
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusOK && elections.Load() > 0 {
+			break
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if passes.Load() != 0 || sweeps.Load() != 0 {
+		t.Errorf("standby ran %d passes and %d sweeps", passes.Load(), sweeps.Load())
 	}
 }
 

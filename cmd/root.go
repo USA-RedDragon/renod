@@ -18,6 +18,7 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/config"
 	"github.com/USA-RedDragon/renovate-server/internal/filter"
 	"github.com/USA-RedDragon/renovate-server/internal/github"
+	"github.com/USA-RedDragon/renovate-server/internal/leader"
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	"github.com/USA-RedDragon/renovate-server/internal/server"
@@ -97,7 +98,13 @@ func namespace(cfg *config.Config) (string, error) {
 	return strings.TrimSpace(string(data)), nil
 }
 
-func newQueue(cfg *config.Config, tokens queue.TokenSource, m *metrics.Metrics) (*queue.Queue, error) {
+type jobQueue struct {
+	*queue.Queue
+	client    kubernetes.Interface
+	namespace string
+}
+
+func newQueue(cfg *config.Config, tokens queue.TokenSource, m *metrics.Metrics) (*jobQueue, error) {
 	template, err := queue.LoadTemplate(cfg.Jobs.Template, cfg.GitHub.Endpoint)
 	if err != nil {
 		return nil, err
@@ -115,14 +122,14 @@ func newQueue(cfg *config.Config, tokens queue.TokenSource, m *metrics.Metrics) 
 	if err != nil {
 		return nil, fmt.Errorf("failed to create the Kubernetes client: %w", err)
 	}
-	return queue.New(client, ns, template, tokens, cfg.Jobs.Concurrency, m), nil
+	return &jobQueue{Queue: queue.New(client, ns, template, tokens, cfg.Jobs.Concurrency, m), client: client, namespace: ns}, nil
 }
 
 func newGitHub(cfg *config.Config) (*github.Client, error) {
 	return github.New(cfg.GitHub.Endpoint, cfg.GitHub.AppID, cfg.GitHub.PrivateKey, &http.Client{Timeout: apiTimeout})
 }
 
-func enqueueFor(q *queue.Queue, trigger queue.Trigger) func(context.Context, string) error {
+func enqueueFor(q *jobQueue, trigger queue.Trigger) func(context.Context, string) error {
 	return func(ctx context.Context, fullName string) error {
 		_, err := q.Enqueue(ctx, fullName, trigger)
 		return err
@@ -153,21 +160,26 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 
 	ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		q.Run(ctx, cfg.Jobs.PollInterval, func(err error) {
-			if err != nil {
-				slog.Error("Queue pass failed", "error", err)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		leader.Run(ctx, q.client.CoordinationV1(), q.namespace, m, func(term context.Context) {
+			var workers sync.WaitGroup
+			if cfg.Schedule.Enabled {
+				sweeper := sweep.New(gh, f, enqueueFor(q, queue.TriggerSchedule), m)
+				workers.Go(func() { sweeper.Run(term, cfg.Schedule.Interval) })
 			}
+			q.Run(term, cfg.Jobs.PollInterval, func(err error) {
+				if err != nil {
+					slog.Error("Queue pass failed", "error", err)
+				}
+			})
+			workers.Wait()
 		})
-	})
-	if cfg.Schedule.Enabled {
-		sweeper := sweep.New(gh, f, enqueueFor(q, queue.TriggerSchedule), m)
-		wg.Go(func() { sweeper.Run(ctx, cfg.Schedule.Interval) })
-	}
+	}()
 	err = srv.Run(ctx, 5*time.Second, 10*time.Second)
 	stop()
-	wg.Wait()
+	<-done
 	slog.Info("Stopped")
 	return err
 }
