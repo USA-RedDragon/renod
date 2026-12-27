@@ -69,29 +69,41 @@ func (q *Runner) resume(ctx context.Context, job *batchv1.Job, stored *corev1.Se
 			return describe(updated), true, nil
 		}
 		current, readErr := q.jobs.Get(ctx, job.Name, metav1.GetOptions{})
-		if readErr != nil || current.UID != job.UID || q.checkJob(current) != nil {
+		if readErr != nil || current.UID != job.UID {
 			return jobs.Run{}, false, errors.Join(jobs.ErrStartUnknown, err, readErr)
 		}
+		invalid := q.checkJob(current)
 		if state, _ := jobState(current); state != stateQueued {
+			if invalid != nil {
+				return jobs.Run{}, false, errors.Join(jobs.ErrStartUnknown, invalid, err)
+			}
 			return describe(current), !apierrors.IsConflict(err), nil
 		}
 		if current.Annotations[annotationAttempt] != job.Annotations[annotationAttempt] {
 			return jobs.Run{}, false, errors.Join(jobs.ErrStartUnknown, err)
 		}
 		// The Job controller can add a Suspended condition while we mint the token.
-		if apierrors.IsConflict(err) && attempt == 0 {
+		if invalid == nil && apierrors.IsConflict(err) && attempt == 0 {
 			job = current
 			continue
 		}
-		return jobs.Run{}, false, q.rejectedStart(ctx, stored, err)
+		return jobs.Run{}, false, q.rejectedStart(ctx, stored, err, invalid)
 	}
 }
 
-func (q *Runner) rejectedStart(ctx context.Context, stored *corev1.Secret, err error) error {
+func (q *Runner) rejectedStart(ctx context.Context, stored *corev1.Secret, err, invalid error) error {
 	// A transport error may still be in flight. Only remove a token we
 	// wrote when the API server definitively rejected the start.
 	if !apierrors.IsForbidden(err) && !apierrors.IsInvalid(err) && !apierrors.IsUnauthorized(err) && !apierrors.IsConflict(err) {
-		return errors.Join(jobs.ErrStartUnknown, err)
+		return errors.Join(jobs.ErrStartUnknown, err, invalid)
+	}
+	if invalid != nil {
+		// An isolated Job will never be retried. Transfer revocation retries to the issuer.
+		q.cleanup.Discard(ctx, storedCredential(stored))
+		if errors.Is(invalid, ErrForeign) {
+			invalid = errors.Join(jobs.ErrStartUnknown, invalid)
+		}
+		return errors.Join(err, invalid, q.deleteToken(ctx, stored))
 	}
 	return errors.Join(err, q.removeToken(ctx, stored, time.Now().Add(jobs.CleanupBudget)))
 }

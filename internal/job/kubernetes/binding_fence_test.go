@@ -2,11 +2,14 @@ package kubernetes_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/USA-RedDragon/renovate-server/internal/job"
+	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	batchv1 "k8s.io/api/batch/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clienttesting "k8s.io/client-go/testing"
@@ -51,7 +54,7 @@ func TestDamagedFence(t *testing.T) {
 			}
 			damaged := e.damage(func(j *batchv1.Job) { j.Spec.Template.Spec.Containers = nil })
 			e.client.PrependReactor("patch", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
-				if a.(clienttesting.PatchAction).GetName() == damaged {
+				if action, ok := a.(clienttesting.PatchAction); ok && action.GetName() == damaged {
 					return true, nil, errors.New("cannot patch malformed job")
 				}
 				return false, nil, nil
@@ -83,5 +86,67 @@ func TestDamagedHandover(t *testing.T) {
 	e.reconcile()
 	if e.running(rollingRepo) != 1 || len(e.tokens.revoked) != 0 {
 		t.Fatal("damaged job cleanup or slot leak")
+	}
+}
+
+func TestRejectedBoundStart(t *testing.T) {
+	t.Parallel()
+	const foreignJob = "different principal"
+	for _, scenario := range []string{foreignJob, "malformed", "already running"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			e := boundFence(t)
+			ctx := t.Context()
+			runs, err := e.runner.List(ctx)
+			if err != nil || len(runs) != 1 {
+				t.Fatal(err)
+			}
+			run := runs[0]
+			e.damage(func(j *batchv1.Job) {
+				if scenario == foreignJob {
+					j.Labels[principalKey] = "2"
+				} else {
+					delete(j.Labels, principalKey)
+				}
+				if scenario == "already running" {
+					*j.Spec.Suspend = false
+				}
+			})
+			cred, err := e.tokens.Acquire(ctx, damagedRepo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.tokens.revokeErr = errors.New("revocation unavailable")
+			_, started, err := e.runner.Start(ctx, run, cred)
+			if started || err == nil {
+				t.Fatal("accepted changed job")
+			}
+			cursor, readErr := e.client.CoordinationV1().Leases(namespace).Get(ctx, cursorLease, metav1.GetOptions{})
+			if readErr != nil || cursor.Annotations["renovate-server/pending-job"] != run.Name {
+				t.Fatal("start did not advance the cursor")
+			}
+			_, secretErr := e.client.CoreV1().Secrets(namespace).Get(ctx, run.Name, metav1.GetOptions{})
+			if scenario == "already running" {
+				if !errors.Is(err, job.ErrStartUnknown) || secretErr != nil || len(e.tokens.revoked) != 0 {
+					t.Fatal("removed a possibly live credential")
+				}
+				return
+			}
+			if errors.Is(err, kubernetes.ErrForeign) != (scenario == foreignJob) || !slices.Equal(e.tokens.revoked, []string{cred.Value}) || !apierrors.IsNotFound(secretErr) {
+				t.Fatalf("expected safe refusal, got %v, releases %d, secret %v", err, len(e.tokens.revoked), secretErr)
+			}
+			if scenario == foreignJob {
+				if err = e.queue.Reconcile(ctx); !errors.Is(err, kubernetes.ErrForeign) {
+					t.Fatal("foreign job did not block queue")
+				}
+				e.damage(func(j *batchv1.Job) { delete(j.Labels, principalKey) })
+			}
+			e.enqueue(rollingRepo, queue.TriggerManual, queue.Queued)
+			e.term(2)
+			e.reconcile()
+			if e.running(rollingRepo) != 1 || e.running(damagedRepo) != 0 {
+				t.Fatal("rejected start held slot")
+			}
+		})
 	}
 }

@@ -99,7 +99,7 @@ func TestMalformedJobDoesNotOwnQueue(t *testing.T) {
 	for field, change := range map[string]func(*batchv1.Job){
 		"missing identity and template": func(j *batchv1.Job) {
 			j.Spec.Template = corev1.PodTemplateSpec{}
-			j.Labels = map[string]string{"app.kubernetes.io/managed-by": "renovate-server"}
+			j.Labels = map[string]string{"app.kubernetes.io/managed-by": rollingManagedBy}
 		},
 		"missing principal": func(j *batchv1.Job) { delete(j.Labels, principalKey) },
 		"only template identity": func(j *batchv1.Job) {

@@ -42,6 +42,10 @@ func (q *Runner) removeToken(ctx context.Context, secret *corev1.Secret, deadlin
 			return fmt.Errorf("revoke token of Job %s: %w", secret.Name, err)
 		}
 	}
+	return q.deleteToken(ctx, secret)
+}
+
+func (q *Runner) deleteToken(ctx context.Context, secret *corev1.Secret) error {
 	opts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &secret.UID, ResourceVersion: &secret.ResourceVersion}}
 	if err := q.secrets.Delete(ctx, secret.Name, opts); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("delete Secret %s: %w", secret.Name, err)
