@@ -30,8 +30,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/spf13/cobra"
-	clientgo "k8s.io/client-go/kubernetes"
-	batchclient "k8s.io/client-go/kubernetes/typed/batch/v1"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
@@ -120,22 +118,15 @@ func newQueue(cfg *config.Config, tokens *github.Client, m *metrics.Metrics) (*j
 	if err != nil {
 		return nil, fmt.Errorf("failed to configure the Kubernetes client: %w", err)
 	}
-	// Allow the reflector's 5-10 minute watch plus a minute for the server to close it.
-	restConfig.Timeout = 11 * time.Minute
-	watchClient, err := batchclient.NewForConfig(restConfig)
+	clients, err := newKubernetesClients(restConfig)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create the Job watch client: %w", err)
+		return nil, err
 	}
-	restConfig.Timeout = apiTimeout
-	client, err := clientgo.NewForConfig(restConfig)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create the Kubernetes client: %w", err)
-	}
-	backend := kubernetes.New(client, ns, watchClient.Jobs(ns), template, tokens)
+	backend := kubernetes.New(clients.jobs.Jobs(ns), clients.watch.Jobs(ns), clients.secrets.Secrets(ns), template, tokens)
 	return &jobQueue{
 		Controller: job.New(backend, tokens, cfg.Jobs.Concurrency, m),
 		lead: func(ctx context.Context, work func(context.Context)) {
-			leader.Run(ctx, client.CoordinationV1(), ns, m, work)
+			leader.Run(ctx, clients.leases, ns, m, work)
 		},
 		checkAPI: backend.CheckAPI,
 	}, nil

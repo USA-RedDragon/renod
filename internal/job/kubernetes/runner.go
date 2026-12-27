@@ -14,7 +14,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/kubernetes"
 	batchclient "k8s.io/client-go/kubernetes/typed/batch/v1"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 )
@@ -31,8 +30,8 @@ type Runner struct {
 }
 
 // New uses a separate, long-lived client for the watch.
-func New(client kubernetes.Interface, namespace string, watch batchclient.JobInterface, template *Template, cleanup vcs.CredentialCleanup) *Runner {
-	return &Runner{jobs: client.BatchV1().Jobs(namespace), watch: watch, secrets: client.CoreV1().Secrets(namespace), template: template, cleanup: cleanup}
+func New(jobs, watch batchclient.JobInterface, secrets coreclient.SecretInterface, template *Template, cleanup vcs.CredentialCleanup) *Runner {
+	return &Runner{jobs: jobs, watch: watch, secrets: secrets, template: template, cleanup: cleanup}
 }
 
 type state int

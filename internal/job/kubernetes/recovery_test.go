@@ -27,7 +27,7 @@ func (e *env) restart(text string, limit int) {
 		e.t.Fatal(err)
 	}
 	e.metrics = metrics.New(prometheus.NewRegistry())
-	e.runner = kubernetes.New(e.client, namespace, e.client.BatchV1().Jobs(namespace), tmpl, e.tokens)
+	e.runner = kubernetes.New(e.client.BatchV1().Jobs(namespace), e.client.BatchV1().Jobs(namespace), e.client.CoreV1().Secrets(namespace), tmpl, e.tokens)
 	e.queue = job.New(e.runner, e.tokens, limit, e.metrics)
 }
 

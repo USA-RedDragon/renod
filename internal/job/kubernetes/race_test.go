@@ -66,7 +66,7 @@ func (e *env) manual(repo string, afterList func()) {
 		e.t.Fatal(err)
 	}
 	c := &interleavingClient{e.client, e.client.BatchV1(), e.client.BatchV1().Jobs(namespace), afterList, nil}
-	other := job.New(kubernetes.New(c, namespace, e.client.BatchV1().Jobs(namespace), tmpl, nil), nil, 1, e.metrics)
+	other := job.New(kubernetes.New(c.BatchV1().Jobs(namespace), e.client.BatchV1().Jobs(namespace), c.CoreV1().Secrets(namespace), tmpl, nil), nil, 1, e.metrics)
 	if _, err := other.Enqueue(e.t.Context(), repo, queue.TriggerManual); err != nil {
 		e.t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestHandoverDuringSettle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := job.New(kubernetes.New(client, namespace, e.client.BatchV1().Jobs(namespace), tmpl, e.tokens), e.tokens, 1, e.metrics)
+	old := job.New(kubernetes.New(client.BatchV1().Jobs(namespace), e.client.BatchV1().Jobs(namespace), client.CoreV1().Secrets(namespace), tmpl, e.tokens), e.tokens, 1, e.metrics)
 	if err := old.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestCanceledLeaderDoesNotStart(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	client := &interleavingClient{e.client, e.client.BatchV1(), e.client.BatchV1().Jobs(namespace), cancel, nil}
-	old := job.New(kubernetes.New(client, namespace, e.client.BatchV1().Jobs(namespace), nil, e.tokens), e.tokens, 1, e.metrics)
+	old := job.New(kubernetes.New(client.BatchV1().Jobs(namespace), e.client.BatchV1().Jobs(namespace), client.CoreV1().Secrets(namespace), nil, e.tokens), e.tokens, 1, e.metrics)
 	if err := old.Reconcile(ctx); !errors.Is(err, context.Canceled) || len(e.tokens.minted) != 0 {
 		t.Fatalf("leader canceled after list: err=%v, minted=%d", err, len(e.tokens.minted))
 	}
@@ -191,7 +191,7 @@ func TestHandoverDuringStart(t *testing.T) {
 		e.reconcile()
 		setVersion("2")
 	}}
-	old := job.New(kubernetes.New(client, namespace, e.client.BatchV1().Jobs(namespace), nil, e.tokens), e.tokens, 1, e.metrics)
+	old := job.New(kubernetes.New(client.BatchV1().Jobs(namespace), e.client.BatchV1().Jobs(namespace), client.CoreV1().Secrets(namespace), nil, e.tokens), e.tokens, 1, e.metrics)
 	if err := old.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}

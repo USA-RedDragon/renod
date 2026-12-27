@@ -49,7 +49,7 @@ func TestStartPatchDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	q := job.New(kubernetes.New(client, namespace, e.client.BatchV1().Jobs(namespace), nil, e.tokens), e.tokens, 1, e.metrics)
+	q := job.New(kubernetes.New(client.BatchV1().Jobs(namespace), e.client.BatchV1().Jobs(namespace), client.CoreV1().Secrets(namespace), nil, e.tokens), e.tokens, 1, e.metrics)
 	if err := q.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
