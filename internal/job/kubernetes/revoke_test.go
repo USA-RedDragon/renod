@@ -16,6 +16,8 @@ import (
 	clienttesting "k8s.io/client-go/testing"
 )
 
+const deleteSecretVerb = "delete"
+
 func TestRevokeBeforeDeletingSecret(t *testing.T) {
 	t.Parallel()
 	for _, condition := range []batchv1.JobConditionType{batchv1.JobComplete, batchv1.JobFailed} {
@@ -31,7 +33,7 @@ func TestRevokeBeforeDeletingSecret(t *testing.T) {
 				t.Fatal("revoked a running Job's token")
 			}
 			name := e.finish(recoveryRepo, condition)
-			e.client.PrependReactor("delete", "secrets", func(a clienttesting.Action) (bool, runtime.Object, error) {
+			e.client.PrependReactor(deleteSecretVerb, "secrets", func(a clienttesting.Action) (bool, runtime.Object, error) {
 				d, ok := a.(clienttesting.DeleteAction)
 				if !ok || d.GetName() != name || d.GetDeleteOptions().Preconditions == nil {
 					t.Error("unconditional Secret delete")
@@ -56,7 +58,7 @@ func TestRevokeBeforeDeletingSecret(t *testing.T) {
 
 func TestRetryCleanupAfterHandover(t *testing.T) {
 	t.Parallel()
-	for _, failure := range []string{"delete", "revoke"} {
+	for _, failure := range []string{deleteSecretVerb, "revoke"} {
 		t.Run(failure, func(t *testing.T) {
 			t.Parallel()
 			e := newEnv(t, 2)
@@ -66,9 +68,9 @@ func TestRetryCleanupAfterHandover(t *testing.T) {
 			name := e.finish(recoveryRepo, batchv1.JobComplete)
 			const other = "example-org/mallory"
 			e.enqueue(other, queue.TriggerManual, queue.Queued)
-			if failure == "delete" {
+			if failure == deleteSecretVerb {
 				once := true
-				e.client.PrependReactor("delete", "secrets", func(clienttesting.Action) (bool, runtime.Object, error) {
+				e.client.PrependReactor(deleteSecretVerb, "secrets", func(clienttesting.Action) (bool, runtime.Object, error) {
 					if once {
 						once = false
 						return true, nil, io.ErrUnexpectedEOF

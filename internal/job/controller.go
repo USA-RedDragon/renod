@@ -30,6 +30,7 @@ type Controller struct {
 
 // New returns a controller. Enqueue alone needs no credentials.
 func New(runner Runner, credentials vcs.Credentials, concurrency int, m *metrics.Metrics) *Controller {
+	m.ConcurrencyLimit.Set(float64(concurrency))
 	return &Controller{runner: runner, credentials: credentials, concurrency: concurrency, metrics: m,
 		wake: make(chan struct{}, 1), arrivals: make(chan struct{}, 1), mu: make(chan struct{}, 1), retryAt: map[string]time.Time{}}
 }

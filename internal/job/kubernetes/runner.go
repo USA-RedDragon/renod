@@ -47,16 +47,17 @@ const (
 	stateFinished
 )
 
-func jobState(job *batchv1.Job) (state, batchv1.JobConditionType) {
-	for _, c := range job.Status.Conditions {
+func jobState(job *batchv1.Job) (state, *batchv1.JobCondition) {
+	for i := range job.Status.Conditions {
+		c := &job.Status.Conditions[i]
 		if c.Status == corev1.ConditionTrue && (c.Type == batchv1.JobComplete || c.Type == batchv1.JobFailed) {
-			return stateFinished, c.Type
+			return stateFinished, c
 		}
 	}
 	if job.Spec.Suspend != nil && *job.Spec.Suspend {
-		return stateQueued, ""
+		return stateQueued, nil
 	}
-	return stateRunning, ""
+	return stateRunning, nil
 }
 
 // CheckAPI verifies that this replica can read the queue without reconciling it.
@@ -105,7 +106,10 @@ func describe(j *batchv1.Job) job.Run {
 		ID: string(j.UID), Name: j.Name, Repository: j.Annotations[annotationRepository],
 		Rerun:   queue.Trigger(j.Annotations[annotationRerun]),
 		Settled: status == annotationOn, CleanupPending: status == cleanupPending,
-		Failed: condition == batchv1.JobFailed, Reference: j,
+		Reference: j,
+	}
+	if j.Status.StartTime != nil {
+		run.StartedAt = j.Status.StartTime.Time
 	}
 	run.Key = j.Labels[labelRepository]
 	run.Trigger = queue.Trigger(j.Annotations[annotationTrigger])
@@ -122,6 +126,11 @@ func describe(j *batchv1.Job) job.Run {
 	case stateFinished:
 		run.State = queue.Finished
 		run.PendingRerun = status == "" && run.Rerun != ""
+		run.Failed = condition.Type == batchv1.JobFailed
+		run.FinishedAt = condition.LastTransitionTime.Time
+		if !run.Failed && !j.Status.CompletionTime.IsZero() {
+			run.FinishedAt = j.Status.CompletionTime.Time
+		}
 	}
 	return run
 }

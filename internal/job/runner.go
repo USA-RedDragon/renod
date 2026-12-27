@@ -18,6 +18,10 @@ type Run struct {
 	Rerun                           queue.Trigger
 	Settled, CleanupPending, Failed bool
 	Reference                       any
+	// StartedAt and FinishedAt are the runner's actual lifecycle timestamps, or
+	// zero if unavailable. Local runners use process start and exit; Docker runners
+	// use the container's timestamps. Do not substitute reconciliation times.
+	StartedAt, FinishedAt time.Time
 }
 
 // Change describes why the runner woke the controller.
@@ -45,7 +49,8 @@ type Runner interface {
 	List(ctx context.Context) ([]Run, error)
 	// Start owns the credential even on error. It must retain it while a start
 	// is possible, returning ErrStartUnknown if the result cannot be confirmed.
-	// The boolean says whether this caller should count the confirmed start.
+	// The boolean says whether this caller should count the confirmed launch.
+	// Launch confirmation ends queue wait, even if StartedAt is not known yet.
 	Start(ctx context.Context, run Run, credential vcs.Credential) (Run, bool, error)
 	Drop(ctx context.Context, run Run) error
 	// Finished refreshes a completion before cleanup. False means no work remains.

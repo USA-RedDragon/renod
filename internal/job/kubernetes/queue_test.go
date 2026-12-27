@@ -60,12 +60,13 @@ func (s *tokens) Discard(ctx context.Context, token vcs.Credential) {
 }
 
 type env struct {
-	t       *testing.T
-	client  *fake.Clientset
-	runner  *kubernetes.Runner
-	queue   *job.Controller
-	tokens  *tokens
-	metrics *metrics.Metrics
+	t        *testing.T
+	client   *fake.Clientset
+	runner   *kubernetes.Runner
+	queue    *job.Controller
+	tokens   *tokens
+	metrics  *metrics.Metrics
+	registry *prometheus.Registry
 }
 
 func newEnv(t *testing.T, concurrency int) *env {
@@ -92,7 +93,8 @@ func newEnv(t *testing.T, concurrency int) *env {
 		job.UID = types.UID(fmt.Sprintf("uid-%d", next))
 		return false, nil, nil
 	})
-	e := &env{t: t, client: client, tokens: &tokens{errs: map[string]error{}}, metrics: metrics.New(prometheus.NewRegistry())}
+	registry := prometheus.NewRegistry()
+	e := &env{t: t, client: client, tokens: &tokens{errs: map[string]error{}}, metrics: metrics.New(registry), registry: registry}
 	e.runner = kubernetes.New(client.BatchV1().Jobs(namespace), client.BatchV1().Jobs(namespace), client.CoreV1().Secrets(namespace), client.CoordinationV1().Leases(namespace), tmpl, e.tokens)
 	e.queue = job.New(e.runner, e.tokens, concurrency, e.metrics)
 	return e

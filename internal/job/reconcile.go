@@ -31,6 +31,7 @@ func (q *Controller) start(ctx context.Context, run Run) error {
 	}
 	started, count, err := q.runner.Start(ctx, run, credential)
 	if err == nil && count {
+		observeDuration(q.metrics.QueueWaitDuration, run.QueuedAt, time.Now())
 		q.metrics.RunsStarted.WithLabelValues(string(started.Trigger)).Inc()
 		slog.Info("Run started", "repository", started.Repository, "job", started.Name, "trigger", started.Trigger)
 	}
@@ -49,6 +50,7 @@ func (q *Controller) settle(ctx context.Context, run Run, pending bool) error {
 	}
 	count, err := q.runner.Settle(ctx, run, pending)
 	if err == nil && count {
+		observeDuration(q.metrics.RunDuration, run.StartedAt, run.FinishedAt)
 		result := "success"
 		if run.Failed {
 			result = "failure"
@@ -134,12 +136,17 @@ func (q *Controller) reconcile(ctx context.Context, work *cleanups) (bool, error
 func (q *Controller) dispatch(ctx context.Context, runs []Run) (bool, error) {
 	values := make([]queue.Entry, len(runs))
 	waiting := map[string]bool{}
+	pending := 0
 	for i, e := range runs {
 		values[i] = e.Entry
+		if e.State == queue.Finished && e.CleanupPending {
+			pending++
+		}
 		if e.State == queue.Waiting || (e.State == queue.Finished && !e.Settled) {
 			waiting[runs[i].ID] = true
 		}
 	}
+	q.metrics.CredentialReleasesPending.Set(float64(pending))
 	for id := range q.retryAt {
 		if !waiting[id] {
 			delete(q.retryAt, id)

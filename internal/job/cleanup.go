@@ -70,6 +70,9 @@ func (c *cleanups) launch(ctx context.Context, q *Controller, runs []Run) {
 			defer cancel()
 			deadline, _ := attempt.Deadline()
 			err := q.runner.Cleanup(attempt, run, deadline)
+			if err != nil {
+				q.recordCleanupFailure(ctx, err)
+			}
 			c.results <- cleanupResult{run: run, err: err}
 			select {
 			case c.ready <- struct{}{}:
