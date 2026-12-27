@@ -70,9 +70,6 @@ func (c *Client) Identify(ctx context.Context) (int64, error) {
 	return user.ID, nil
 }
 
-// ErrAuth indicates an invalid token or insufficient permissions at startup.
-var ErrAuth = errors.New("bot token refused")
-
 func (c *Client) get(ctx context.Context, path string, out any) (http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.root+"/api/v1"+path, nil)
 	if err != nil {
@@ -89,7 +86,7 @@ func (c *Client) get(ctx context.Context, path string, out any) (http.Header, er
 		return nil, vcs.ErrNotAccessible
 	}
 	if path == "/user" && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
-		return nil, ErrAuth
+		return nil, fmt.Errorf("%s.token refused (HTTP %d); check the token and read:user permission", c.protocol.Name, resp.StatusCode)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("forge API: status %d", resp.StatusCode)

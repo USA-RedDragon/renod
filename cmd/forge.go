@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"bytes"
-	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
@@ -31,13 +30,7 @@ func forgeProvider(cfg *config.Config, manual bool, g config.Forge, protocol for
 		return nil, err
 	}
 	client := protocol.New(platform.Endpoint, g.Token, g.WebhookSecret, f, httpClient)
-	p.principal = func(ctx context.Context) (int64, error) {
-		id, err := client.Identify(ctx)
-		if errors.Is(err, forgeapi.ErrAuth) {
-			return 0, fmt.Errorf("%w: %w", errPermanentProvider, err)
-		}
-		return id, err
-	}
+	p.principal = client.Identify
 	p.issuer, p.lister, p.decoder = client, client, client
 	return p, nil
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,6 +50,25 @@ func TestForgeProvider(t *testing.T) {
 			}
 			if selected.Principal != "42" || selected.Timeout <= 0 || selected.Timeout >= 5*time.Second || !selected.Ready {
 				t.Fatal("incorrect provider binding, delivery budget or dependencies")
+			}
+		})
+	}
+}
+
+func TestForgeAuthRetry(t *testing.T) {
+	t.Parallel()
+	for _, provider := range []string{config.ProviderGitea, config.ProviderForgejo} {
+		t.Run(provider, func(t *testing.T) {
+			t.Parallel()
+			for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+				const secret = "fixture-not-for-logs"
+				s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, secret, status) }))
+				defer s.Close()
+				f := config.Forge{Endpoint: s.URL, Token: secret, CAFile: fileFixture(t, "test.pem", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw})))}
+				_, err := cmd.Select(t.Context(), &config.Config{Provider: provider, Gitea: f, Forgejo: f}, false)
+				if err == nil || cmd.Permanent(err) || strings.Contains(err.Error(), secret) || strings.Count(err.Error(), provider+".token") != 1 || !strings.Contains(err.Error(), fmt.Sprint(status)) {
+					t.Errorf("%d: expected retryable error naming the token setting and status without its value", status)
+				}
 			}
 		})
 	}

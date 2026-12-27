@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/config"
@@ -44,6 +45,8 @@ func ResolvePrincipal(ctx context.Context, lookup func(context.Context) (int64, 
 	err := q.awaitBinding(ctx)
 	return binding.Principal, err
 }
+
+func Permanent(err error) bool { return errors.Is(err, errPermanentProvider) }
 
 type Selection struct {
 	vcs.Platform
