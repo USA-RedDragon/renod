@@ -33,11 +33,13 @@ const (
 	eventPull       = "pull_request"
 	eventInstall    = "installation"
 	eventRepoAccess = "installation_repositories"
+	actionCreated   = "created"
 
-	resultQueued  = "queued"
-	resultIgnored = "ignored"
-	resultInvalid = "invalid"
-	resultFailed  = "failed"
+	resultQueued     = "queued"
+	resultIgnored    = "ignored"
+	resultInvalid    = "invalid"
+	resultFailed     = "failed"
+	deliveryCanceled = "delivery canceled before all runs were queued"
 )
 
 // EnqueueFunc queues a run for the repository with the given owner/name.
@@ -45,6 +47,7 @@ type EnqueueFunc func(ctx context.Context, fullName string) error
 
 // Handler is the webhook endpoint.
 type Handler struct {
+	list    func(context.Context, int64) ([]github.Repository, error)
 	secret  []byte
 	filter  *filter.Filter
 	enqueue EnqueueFunc
@@ -52,8 +55,8 @@ type Handler struct {
 }
 
 // New returns a handler that accepts deliveries signed with secret.
-func New(secret string, f *filter.Filter, enqueue EnqueueFunc, m *metrics.Metrics) *Handler {
-	return &Handler{secret: []byte(secret), filter: f, enqueue: enqueue, metrics: m}
+func New(secret string, f *filter.Filter, enqueue EnqueueFunc, m *metrics.Metrics, list func(context.Context, int64) ([]github.Repository, error)) *Handler {
+	return &Handler{secret: []byte(secret), filter: f, enqueue: enqueue, metrics: m, list: list}
 }
 
 type user struct {
@@ -77,6 +80,9 @@ type payload struct {
 			Ref string `json:"ref"`
 		} `json:"head"`
 	} `json:"pull_request"`
+	Installation struct {
+		ID int64 `json:"id"`
+	} `json:"installation"`
 	Repositories      []github.Repository `json:"repositories"`
 	RepositoriesAdded []github.Repository `json:"repositories_added"`
 }
@@ -118,7 +124,7 @@ func targets(event string, p *payload) []github.Repository {
 			return repo
 		}
 	case eventInstall:
-		if p.Action == "created" {
+		if p.Action == actionCreated {
 			return p.Repositories
 		}
 	case eventRepoAccess:
@@ -127,6 +133,27 @@ func targets(event string, p *payload) []github.Repository {
 		}
 	}
 	return nil
+}
+
+func (h *Handler) installedTargets(ctx context.Context, id int64, targets []github.Repository) ([]github.Repository, error) {
+	current, err := h.list(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if targets == nil {
+		return current, nil
+	}
+	byID := make(map[int64]github.Repository, len(current))
+	for _, repo := range current {
+		byID[repo.ID] = repo
+	}
+	selected := make([]github.Repository, 0, len(targets))
+	for _, repo := range targets {
+		if current, ok := byID[repo.ID]; ok && repo.ID != 0 {
+			selected = append(selected, current)
+		}
+	}
+	return selected, nil
 }
 
 func eventLabel(event string) string {
@@ -182,8 +209,40 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the payload is not JSON", http.StatusBadRequest)
 		return
 	}
+	repos := targets(event, &p)
+	if (event == eventInstall && p.Action == actionCreated) || (event == eventRepoAccess && len(repos) > 0) {
+		var ok bool
+		repos, ok = h.loadInstallation(ctx, w, p.Installation.ID, repos, count)
+		if !ok {
+			return
+		}
+	}
+	h.enqueueAll(ctx, w, event, repos, count)
+}
+
+func (h *Handler) loadInstallation(ctx context.Context, w http.ResponseWriter, id int64, repos []github.Repository, count func(string)) ([]github.Repository, bool) {
+	if id <= 0 {
+		count(resultInvalid)
+		http.Error(w, "missing installation ID", http.StatusBadRequest)
+		return nil, false
+	}
+	current, err := h.installedTargets(ctx, id, repos)
+	if err == nil {
+		return current, true
+	}
+	slog.Error("Failed to load installation repositories", "installation", id, "error", err)
+	count(resultFailed)
+	if ctx.Err() != nil {
+		http.Error(w, deliveryCanceled, http.StatusServiceUnavailable)
+	} else {
+		http.Error(w, "failed to load installation repositories", http.StatusBadGateway)
+	}
+	return nil, false
+}
+
+func (h *Handler) enqueueAll(ctx context.Context, w http.ResponseWriter, event string, repos []github.Repository, count func(string)) {
 	queued, failed := 0, 0
-	for _, repo := range targets(event, &p) {
+	for _, repo := range repos {
 		if ctx.Err() != nil {
 			break
 		}
@@ -200,7 +259,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case ctx.Err() != nil:
 		count(resultFailed)
-		http.Error(w, "delivery canceled before all runs were queued", http.StatusServiceUnavailable)
+		http.Error(w, deliveryCanceled, http.StatusServiceUnavailable)
 	case failed > 0:
 		count(resultFailed)
 		http.Error(w, "failed to queue a run", http.StatusInternalServerError)

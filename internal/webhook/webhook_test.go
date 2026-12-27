@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/USA-RedDragon/renovate-server/internal/filter"
+	"github.com/USA-RedDragon/renovate-server/internal/github"
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/webhook"
 	"github.com/prometheus/client_golang/prometheus"
@@ -20,13 +21,19 @@ import (
 )
 
 const (
-	secret = "example-secret"
-	app    = "example-org/app"
-	repo   = `"repository":{"full_name":"example-org/app","default_branch":"main"}`
-	push   = "push"
-	issues = "issues"
-	human  = `"sender":{"type":"User"}`
-	bot    = `"sender":{"type":"Bot"}`
+	installationEvent = "installation"
+	repoA             = "example-org/a"
+	secret            = "example-secret"
+	ownerGlob         = "example-org/*"
+	webhookPath       = "/webhook"
+	eventHeader       = "X-GitHub-Event"
+	signatureHeader   = "X-Hub-Signature-256"
+	app               = "example-org/app"
+	repo              = `"repository":{"full_name":"example-org/app","default_branch":"main"}`
+	push              = "push"
+	issues            = "issues"
+	human             = `"sender":{"type":"User"}`
+	bot               = `"sender":{"type":"Bot"}`
 )
 
 func sign(key, body string) string {
@@ -35,18 +42,29 @@ func sign(key, body string) string {
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
 }
 
+func signedRequest(ctx context.Context, event, body string) *http.Request {
+	r := httptest.NewRequestWithContext(ctx, http.MethodPost, webhookPath, strings.NewReader(body))
+	r.Header.Set(eventHeader, event)
+	r.Header.Set(signatureHeader, sign(secret, body))
+	return r
+}
+
 func deliver(t *testing.T, event, body, signature string, enqueueErr error) (int, []string, *metrics.Metrics) {
 	t.Helper()
 	var queued []string
 	m := metrics.New(prometheus.NewRegistry())
-	h := webhook.New(secret, filter.New([]string{"example-org/*"}, true), func(_ context.Context, name string) error {
+	h := webhook.New(secret, filter.New([]string{ownerGlob}, true), func(_ context.Context, name string) error {
 		queued = append(queued, name)
 		return enqueueErr
-	}, m)
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/webhook", strings.NewReader(body))
-	r.Header.Set("X-GitHub-Event", event)
+	}, m, func(context.Context, int64) ([]github.Repository, error) {
+		return []github.Repository{
+			{ID: 1, FullName: repoA}, {ID: 2, FullName: "mallory/b"}, {ID: 3, FullName: "example-org/c"},
+		}, nil
+	})
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, webhookPath, strings.NewReader(body))
+	r.Header.Set(eventHeader, event)
 	if signature != "" {
-		r.Header.Set("X-Hub-Signature-256", signature)
+		r.Header.Set(signatureHeader, signature)
 	}
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
@@ -126,9 +144,9 @@ func TestEvents(t *testing.T) {
 		{"pull request closed", pullRequest, []string{`"action":"closed"`, repo, human, renovatePR}, []string{app}},
 		{"pull request edited by a bot", pullRequest, []string{edited, repo, bot, bodyChange, renovatePR}, nil},
 		{"pull request of a person", pullRequest, []string{`"action":"closed"`, repo, human, `"pull_request":{"head":{"ref":"topic"}}`}, nil},
-		{"installed", "installation", []string{`"action":"created"`, `"repositories":[{"full_name":"example-org/a"},{"full_name":"mallory/b"},{"full_name":"example-org/c"}]`}, []string{"example-org/a", "example-org/c"}},
-		{"uninstalled", "installation", []string{`"action":"deleted"`, `"repositories":[{"full_name":"example-org/a"}]`}, nil},
-		{"repository added", "installation_repositories", []string{`"action":"added"`, `"repositories_added":[{"full_name":"example-org/a"}]`}, []string{"example-org/a"}},
+		{"installed", installationEvent, []string{`"action":"created"`, installed, `"repositories":[{"id":1,"full_name":"example-org/a"},{"id":2,"full_name":"mallory/b"},{"id":3,"full_name":"example-org/c"}]`}, []string{repoA, "example-org/c"}},
+		{"uninstalled", installationEvent, []string{`"action":"deleted"`, `"repositories":[{"full_name":"example-org/a"}]`}, nil},
+		{"repository added", "installation_repositories", []string{`"action":"added"`, installed, `"repositories_added":[{"id":1,"full_name":"example-org/a"}]`}, []string{repoA}},
 		{"ping", "ping", []string{`"zen":"example"`}, nil},
 	}
 	for _, tt := range tests {
@@ -154,11 +172,9 @@ func TestUnknownEventMetricsCardinality(t *testing.T) {
 	t.Parallel()
 	const body = `{"zen":"example"}`
 	m := metrics.New(prometheus.NewRegistry())
-	h := webhook.New(secret, filter.New(nil, true), nil, m)
+	h := webhook.New(secret, filter.New(nil, true), nil, m, nil)
 	for _, event := range []string{"example_event", "another_example_event"} {
-		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/webhook", strings.NewReader(body))
-		r.Header.Set("X-GitHub-Event", event)
-		r.Header.Set("X-Hub-Signature-256", sign(secret, body))
+		r := signedRequest(t.Context(), event, body)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		if w.Code != http.StatusNoContent {
@@ -175,7 +191,7 @@ func TestUnknownEventMetricsCardinality(t *testing.T) {
 
 func TestErrors(t *testing.T) {
 	t.Parallel()
-	if code, _, _ := deliver(t, "push", "{", sign(secret, "{"), nil); code != http.StatusBadRequest {
+	if code, _, _ := deliver(t, push, "{", sign(secret, "{"), nil); code != http.StatusBadRequest {
 		t.Errorf("bad JSON: status %d", code)
 	}
 	body := `{"ref":"refs/heads/main",` + repo + `}`
