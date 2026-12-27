@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"encoding/base64"
 	"errors"
 	"strings"
 	"testing"
@@ -10,18 +11,19 @@ import (
 )
 
 const (
-	gitLabEndpointEnv = "GITLAB_ENDPOINT"
-	gitLabTokenEnv    = "GITLAB_TOKEN"
-	gitLabSecretEnv   = "GITLAB_WEBHOOK_SECRET"
-	gitLabModeEnv     = "GITLAB_WEBHOOK_MODE"
-	gitLabToken       = "example-worker-token"
-	gitLabAPI         = "https://example.com/git/api/v4/"
+	gitLabEndpointPath = "gitlab.endpoint"
+	gitLabEndpointEnv  = "GITLAB_ENDPOINT"
+	gitLabTokenEnv     = "GITLAB_TOKEN"
+	gitLabHookEnv      = "GITLAB_WEBHOOK_SECRET"
+	gitLabModeEnv      = "GITLAB_WEBHOOK_MODE"
+	gitLabToken        = "example-worker-token"
+	gitLabAPI          = "https://example.com/git/api/v4/"
 )
 
 func gitLabEnv() map[string]string {
 	return map[string]string{
-		"PROVIDER": "gitlab", repositoriesEnv: "example-org/team/*", gitLabEndpointEnv: gitLabAPI,
-		gitLabTokenEnv: gitLabToken, gitLabSecretEnv: "whsec_MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=",
+		providerEnv: config.ProviderGitLab, repositoriesEnv: "example-org/team/*", gitLabEndpointEnv: gitLabAPI,
+		gitLabTokenEnv: gitLabToken, gitLabHookEnv: "whsec_" + base64.StdEncoding.EncodeToString([]byte(strings.Repeat("a", 32))),
 	}
 }
 
@@ -38,7 +40,7 @@ func TestLoadGitLabWithoutGitHubSecrets(t *testing.T) {
 
 func TestGitLabRequiredFields(t *testing.T) {
 	t.Parallel()
-	for envName, path := range map[string]string{gitLabEndpointEnv: "gitlab.endpoint", gitLabTokenEnv: "gitlab.token", gitLabSecretEnv: "gitlab.webhook-secret"} {
+	for envName, path := range map[string]string{gitLabEndpointEnv: gitLabEndpointPath, gitLabTokenEnv: "gitlab.token", gitLabHookEnv: "gitlab.webhook-secret"} {
 		t.Run(envName, func(t *testing.T) {
 			t.Parallel()
 			env := gitLabEnv()
@@ -55,8 +57,8 @@ func TestGitLabRequiredFields(t *testing.T) {
 func TestGitLabRejectsRedactedBadSettings(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ field, value, path string }{
-		{gitLabEndpointEnv, "https://" + gitLabToken + "@example.com/api/v4/", "gitlab.endpoint"},
-		{gitLabEndpointEnv, "https://example.com/api/v4/?key=" + gitLabToken, "gitlab.endpoint"},
+		{gitLabEndpointEnv, "https://" + gitLabToken + "@example.com/api/v4/", gitLabEndpointPath},
+		{gitLabEndpointEnv, "https://example.com/api/v4/?key=" + gitLabToken, gitLabEndpointPath},
 		{gitLabModeEnv, "auto", "gitlab.webhook-mode"},
 		{gitLabModeEnv, config.GitLabWebhookDisabled, "gitlab.webhook-secret"},
 	} {
@@ -75,13 +77,14 @@ func TestGitLabRejectsRedactedBadSettings(t *testing.T) {
 func TestGitLabExplicitTokenAndPollingModes(t *testing.T) {
 	t.Parallel()
 	env := gitLabEnv()
-	env[gitLabModeEnv] = "token"
-	env[gitLabSecretEnv] = "example-webhook-secret"
-	if cfg, err := load(env); err != nil || cfg.GitLab.WebhookMode != "token" {
+	const legacyMode = "token"
+	env[gitLabModeEnv] = legacyMode
+	env[gitLabHookEnv] = "example-webhook-secret"
+	if cfg, err := load(env); err != nil || cfg.GitLab.WebhookMode != legacyMode {
 		t.Errorf("explicit legacy token mode error = %v", err)
 	}
 	env[gitLabModeEnv] = config.GitLabWebhookDisabled
-	delete(env, gitLabSecretEnv)
+	delete(env, gitLabHookEnv)
 	if cfg, err := load(env); err != nil || cfg.GitLab.WebhookMode != config.GitLabWebhookDisabled {
 		t.Errorf("explicit polling-only mode error = %v", err)
 	}

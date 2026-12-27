@@ -13,9 +13,9 @@ import (
 )
 
 const (
-	maxPages       = 1000
-	listingTimeout = 5 * time.Minute
-	badPagination  = vcs.UpstreamError("invalid GitLab project pagination")
+	maxPages         = 1000
+	listingTimeout   = 5 * time.Minute
+	errBadPagination = vcs.UpstreamError("invalid GitLab project pagination")
 )
 
 // Repositories lists projects with at least Developer access, including subgroup projects.
@@ -42,7 +42,7 @@ func (c *Client) Repositories(ctx context.Context) ([]vcs.Repository, error) {
 		for i := range projects {
 			p := &projects[i]
 			if !p.valid() {
-				resultErr = invalidResponse
+				resultErr = errInvalidResponse
 				continue
 			}
 			key := strings.ToLower(p.FullName)
@@ -68,31 +68,31 @@ func (c *Client) nextCursor(headers http.Header, query url.Values, previous int6
 	}
 	if next == "" {
 		if headers.Get("X-Next-Page") != "" {
-			return 0, badPagination
+			return 0, errBadPagination
 		}
 		return 0, nil
 	}
 	base, err := url.Parse(c.endpoint + projectsResource)
 	if err != nil {
-		return 0, badPagination
+		return 0, errBadPagination
 	}
 	link, err := base.Parse(next)
 	if err != nil || link.Scheme != base.Scheme || !strings.EqualFold(link.Host, base.Host) || link.User != nil ||
 		link.EscapedPath() != base.EscapedPath() || strings.Contains(next, "#") {
-		return 0, badPagination
+		return 0, errBadPagination
 	}
 	params, err := url.ParseQuery(link.RawQuery)
 	if err != nil {
-		return 0, badPagination
+		return 0, errBadPagination
 	}
 	for key, values := range params {
 		if len(values) != 1 || (key != "id_after" && (!query.Has(key) || query.Get(key) != values[0])) {
-			return 0, badPagination
+			return 0, errBadPagination
 		}
 	}
 	cursor, err := strconv.ParseInt(params.Get("id_after"), 10, 64)
 	if err != nil || cursor <= previous {
-		return 0, badPagination
+		return 0, errBadPagination
 	}
 	return cursor, nil
 }
@@ -104,7 +104,7 @@ func nextLink(headers []string) (string, error) {
 			entry = strings.TrimSpace(entry)
 			uri, params, ok := strings.Cut(entry, ">")
 			if !ok || !strings.HasPrefix(uri, "<") {
-				return "", badPagination
+				return "", errBadPagination
 			}
 			for param := range strings.SplitSeq(params, ";") {
 				key, value, _ := strings.Cut(strings.TrimSpace(param), "=")
@@ -112,7 +112,7 @@ func nextLink(headers []string) (string, error) {
 					continue
 				}
 				if next != "" || len(uri) < 2 {
-					return "", badPagination
+					return "", errBadPagination
 				}
 				next = uri[1:]
 			}

@@ -4,7 +4,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -306,9 +305,7 @@ func noAPI(t *testing.T) http.HandlerFunc {
 func serveHookAPI(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case userAPI:
-		_ = json.NewEncoder(w).Encode(struct {
-			ID int `json:"id"`
-		}{ID: 51})
+		_, _ = fmt.Fprint(w, workerAccount)
 	case projectByID:
 		_, _ = fmt.Fprint(w, projectDetails)
 	default:

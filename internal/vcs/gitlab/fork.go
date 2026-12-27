@@ -14,10 +14,10 @@ import (
 )
 
 const (
-	forkBatchSize   = 25
-	forkField       = "isForked"
-	unsupportedFork = vcs.UpstreamError("GitLab forks=false requires GitLab 19.2 or later; set forks=true to allow forks")
-	unknownFork     = vcs.UpstreamError("GitLab did not return complete project fork status")
+	forkBatchSize      = 25
+	forkField          = "isForked"
+	errUnsupportedFork = vcs.UpstreamError("GitLab forks=false requires GitLab 19.2 or later; set forks=true to allow forks")
+	errUnknownFork     = vcs.UpstreamError("GitLab did not return complete project fork status")
 )
 
 type forkResult struct {
@@ -99,16 +99,16 @@ func (c *Client) resolveForks(ctx context.Context, projects []*project) error {
 	for _, issue := range reply.Errors {
 		e := issue.Extensions
 		if e.Code == "undefinedField" && e.Type == "Project" && e.Field == forkField {
-			return unsupportedFork
+			return errUnsupportedFork
 		}
 	}
 	if len(reply.Errors) != 0 || len(reply.Data) != len(projects) {
-		return unknownFork
+		return errUnknownFork
 	}
 	for i, p := range projects {
 		got := reply.Data["p"+strconv.Itoa(i)]
 		if got == nil || got.Forked == nil || !strings.EqualFold(got.FullPath, p.FullName) {
-			return unknownFork
+			return errUnknownFork
 		}
 		p.hiddenFork = *got.Forked
 	}

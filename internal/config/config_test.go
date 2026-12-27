@@ -11,7 +11,10 @@ import (
 	"github.com/goccy/go-yaml"
 )
 
-const repositoriesEnv = "REPOSITORIES"
+const (
+	repositoriesEnv = "REPOSITORIES"
+	providerEnv     = "PROVIDER"
+)
 
 func load(env map[string]string) (*config.Config, error) {
 	return configulator.New(config.ConfigSchema()).
@@ -66,7 +69,7 @@ func TestValidate(t *testing.T) {
 		want       error
 	}{
 		{"LOG_LEVEL", "loud", config.ErrInvalidLogLevel},
-		{"PROVIDER", "unknown", config.ErrInvalidProvider},
+		{providerEnv, "unknown", config.ErrInvalidProvider},
 		{"GITHUB_APP_ID", "-1", config.ErrInvalidAppID},
 		{repositoriesEnv, "example-org/[", config.ErrInvalidRepositories},
 		{"SCHEDULE_INTERVAL", "1s", config.ErrInvalidInterval},

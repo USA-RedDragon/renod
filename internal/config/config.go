@@ -22,6 +22,7 @@ const (
 	ProviderGitea            = "gitea"
 	ProviderGitHub           = "github"
 	appIDPath                = "github.app-id"
+	httpsScheme              = "https"
 	LogLevelDebug   LogLevel = "debug"
 	LogLevelInfo    LogLevel = "info"
 	LogLevelWarn    LogLevel = "warn"
@@ -148,7 +149,7 @@ func (g GitHub) validate() error {
 		return ErrInvalidAppID
 	}
 	endpoint, err := url.Parse(g.Endpoint)
-	if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") || endpoint.Hostname() == "" ||
+	if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != httpsScheme) || endpoint.Hostname() == "" ||
 		endpoint.User != nil || endpoint.RawQuery != "" || endpoint.ForceQuery || strings.Contains(g.Endpoint, "#") {
 		return ErrInvalidEndpoint
 	}
@@ -171,7 +172,7 @@ func (f Forge) validate(provider string) error {
 		return &configulator.RequiredError{Path: provider + ".webhook-secret"}
 	}
 	u, err := url.Parse(f.Endpoint)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(f.Endpoint, "?#%\\") || !cleanRoot(u.Path) {
+	if err != nil || u.Scheme != httpsScheme || u.Hostname() == "" || u.User != nil || strings.ContainsAny(f.Endpoint, "?#%\\") || !cleanRoot(u.Path) {
 		return fmt.Errorf("%s.endpoint must be an HTTPS instance root without credentials, query, fragment or API suffix", provider)
 	}
 	return nil

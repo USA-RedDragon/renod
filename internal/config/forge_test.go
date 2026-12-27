@@ -11,7 +11,7 @@ func TestForgeConfiguration(t *testing.T) {
 		t.Run(provider, func(t *testing.T) {
 			t.Parallel()
 			prefix := strings.ToUpper(provider) + "_"
-			env := map[string]string{"PROVIDER": provider, repositoriesEnv: "example-org/*", prefix + "ENDPOINT": "https://git.example.com/forge/", prefix + "TOKEN": "fixture", prefix + "WEBHOOK_SECRET": "signature", prefix + "CA_FILE": "trust.pem"}
+			env := map[string]string{providerEnv: provider, repositoriesEnv: "example-org/*", prefix + "ENDPOINT": "https://git.example.com/forge/", prefix + "TOKEN": "fixture", prefix + "WEBHOOK_SECRET": "signature", prefix + "CA_FILE": "trust.pem"}
 			if _, err := load(env); err != nil {
 				t.Fatal(err)
 			}

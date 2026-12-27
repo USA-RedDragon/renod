@@ -95,7 +95,7 @@ func (c *Client) project(ctx context.Context, resource string) (project, error) 
 		return project{}, projectAccessError(err)
 	}
 	if !p.valid() {
-		return project{}, invalidResponse
+		return project{}, errInvalidResponse
 	}
 	return p, nil
 }
@@ -123,7 +123,7 @@ func (c *Client) verifyAccess(ctx context.Context, p *project) error {
 		return projectAccessError(err)
 	}
 	if member.ID != id || member.State == "" {
-		return invalidResponse
+		return errInvalidResponse
 	}
 	if member.State != "active" || member.Level < developer {
 		return vcs.ErrNotAccessible

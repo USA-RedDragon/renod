@@ -24,14 +24,14 @@ import (
 )
 
 const (
-	apiSuffix       = "/api/v4"
-	requestTimeout  = 4 * time.Second
-	maxRequests     = 8
-	maxResponseSize = 8 << 20
-	defaultCooldown = 30 * time.Second
-	maxCooldown     = 24 * time.Hour
-	rateLimited     = vcs.UnavailableError("GitLab API is rate limited")
-	invalidResponse = vcs.UpstreamError("invalid GitLab API response")
+	apiSuffix          = "/api/v4"
+	requestTimeout     = 4 * time.Second
+	maxRequests        = 8
+	maxResponseSize    = 8 << 20
+	defaultCooldown    = 30 * time.Second
+	maxCooldown        = 24 * time.Hour
+	errRateLimited     = vcs.UnavailableError("GitLab API is rate limited")
+	errInvalidResponse = vcs.UpstreamError("invalid GitLab API response")
 
 	// ErrWorkerAuth indicates that GitLab refused the configured token for its user API.
 	ErrWorkerAuth = vcs.UpstreamError("GitLab rejected gitlab.token (check the token and its api scope)")
@@ -85,9 +85,12 @@ func New(opts Options) (*Client, error) {
 	if !opaqueToken(opts.Token) {
 		return nil, errors.New("invalid GitLab worker token")
 	}
-	pool, err := roots(opts.CAFile)
-	if err != nil {
-		return nil, err
+	var pool *x509.CertPool
+	if opts.CAFile != "" {
+		pool, err = roots(opts.CAFile)
+		if err != nil {
+			return nil, err
+		}
 	}
 	transport := &http.Transport{
 		Proxy:                  http.ProxyFromEnvironment,
@@ -111,9 +114,6 @@ func New(opts Options) (*Client, error) {
 }
 
 func roots(file string) (*x509.CertPool, error) {
-	if file == "" {
-		return nil, nil
-	}
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return nil, errors.New("cannot read GitLab CA file")
@@ -165,7 +165,7 @@ func (c *Client) request(ctx context.Context, method, target string, body io.Rea
 		return nil, err
 	}
 	if time.Now().UnixNano() < c.blocked.Load() {
-		return nil, rateLimited
+		return nil, errRateLimited
 	}
 	select {
 	case c.requests <- struct{}{}:
@@ -174,7 +174,7 @@ func (c *Client) request(ctx context.Context, method, target string, body io.Rea
 		return nil, ctx.Err()
 	}
 	if time.Now().UnixNano() < c.blocked.Load() {
-		return nil, rateLimited
+		return nil, errRateLimited
 	}
 	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
@@ -201,7 +201,7 @@ func (c *Client) do(ctx context.Context, req *http.Request, out any) (http.Heade
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden && isQuotaResponse(resp.Header)) {
 		c.cooldown(resp.Header)
-		return nil, rateLimited
+		return nil, errRateLimited
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, statusError{resp.StatusCode}
@@ -213,10 +213,10 @@ func decodeResponse(body io.Reader, out any) error {
 	limited := &io.LimitedReader{R: body, N: maxResponseSize + 1}
 	decoder := json.NewDecoder(limited)
 	if err := decoder.Decode(out); err != nil {
-		return invalidResponse
+		return errInvalidResponse
 	}
 	if decoder.Decode(new(json.RawMessage)) != io.EOF || limited.N <= 0 {
-		return invalidResponse
+		return errInvalidResponse
 	}
 	return nil
 }
@@ -271,7 +271,7 @@ func (c *Client) Principal(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	if user.ID <= 0 {
-		return 0, invalidResponse
+		return 0, errInvalidResponse
 	}
 	c.botID.Store(user.ID)
 	return user.ID, nil

@@ -2,18 +2,18 @@ package config
 
 import (
 	"errors"
-	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/USA-RedDragon/configulator/v2"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/gitlab"
 )
 
 const (
 	// ProviderGitLab selects a GitLab project or group worker account.
-	ProviderGitLab = gitlab.Name
+	ProviderGitLab = "gitlab"
 	// GitLabWebhookDisabled runs GitLab without accepting hooks.
 	GitLabWebhookDisabled = "disabled"
+	gitLabLegacyMode      = "token"
 )
 
 // GitLab holds one GitLab API endpoint, worker account and hook authentication mode.
@@ -29,8 +29,10 @@ func (g GitLab) validate() error {
 	if strings.TrimSpace(g.Endpoint) == "" {
 		return &configulator.RequiredError{Path: "gitlab.endpoint"}
 	}
-	if _, err := gitlab.Endpoint(g.Endpoint); err != nil {
-		return fmt.Errorf("gitlab.endpoint: %w", err)
+	u, err := url.Parse(g.Endpoint)
+	if err != nil || u.Scheme != httpsScheme || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.RawPath != "" ||
+		strings.ContainsAny(g.Endpoint, "?#%\\") || !cleanRoot(u.Path) || !strings.HasSuffix(strings.TrimSuffix(u.Path, "/"), "/api/v4") {
+		return errors.New("gitlab.endpoint must be an HTTPS API v4 root without credentials, query or fragment")
 	}
 	if strings.TrimSpace(g.Token) == "" {
 		return &configulator.RequiredError{Path: "gitlab.token"}
@@ -40,7 +42,7 @@ func (g GitLab) validate() error {
 		if g.WebhookSecret != "" {
 			return errors.New("gitlab.webhook-secret must be unset when gitlab.webhook-mode is disabled")
 		}
-	case gitlab.WebhookSigning, gitlab.WebhookToken:
+	case "signing", gitLabLegacyMode:
 		if strings.TrimSpace(g.WebhookSecret) == "" {
 			return &configulator.RequiredError{Path: "gitlab.webhook-secret"}
 		}
