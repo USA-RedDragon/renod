@@ -28,6 +28,7 @@ type Spec struct {
 	Config      string
 	Platform    vcs.Platform
 	Retention   time.Duration
+	External    json.RawMessage `json:",omitempty"`
 }
 
 // Ticket identifies one launch attempt, not just the reusable queue entry.
@@ -48,6 +49,7 @@ type record struct {
 type reference struct {
 	Ticket
 	Revision uint64
+	Deadline time.Time
 }
 
 type history []*record
@@ -83,7 +85,7 @@ func (r *record) describe() job.Run {
 		},
 		ID: r.ID, Name: ticket.Name, Repository: r.Repository, Rerun: r.Rerun,
 		Settled: r.Settled, CleanupPending: r.Consumed && !r.Settled,
-		Failed: r.Failed, Reference: reference{ticket, r.Revision},
+		Failed: r.Failed, Reference: reference{ticket, r.Revision, r.Deadline},
 	}
 }
 

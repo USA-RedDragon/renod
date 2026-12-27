@@ -146,6 +146,10 @@ type Execution struct {
 }
 
 func (t Ticket) transition(ctx context.Context, store *host.Store, from queue.State, apply func(*os.Root, *record) error) error {
+	return t.access(ctx, store, from, true, apply)
+}
+
+func (t Ticket) access(ctx context.Context, store *host.Store, from queue.State, write bool, apply func(*os.Root, *record) error) error {
 	key, _, _ := strings.Cut(t.Name, ".")
 	return store.WithLock(ctx, func(root *os.Root) error {
 		h, err := read(root, key)
@@ -156,7 +160,7 @@ func (t Ticket) transition(ctx context.Context, store *host.Store, from queue.St
 		if r == nil || r.ticket() != t || t.Attempt == "" || r.state() != from {
 			return errStale
 		}
-		if err := apply(root, r); err != nil {
+		if err := apply(root, r); err != nil || !write {
 			return err
 		}
 		r.Revision++
@@ -191,8 +195,16 @@ func (t Ticket) claim(ctx context.Context, store *host.Store, boot string) (Exec
 
 // Finish merges the result with any rerun requested during execution.
 func (t Ticket) Finish(ctx context.Context, store *host.Store, failed bool) error {
+	return t.FinishAt(ctx, store, failed, time.Now())
+}
+
+// FinishAt measures retention from the external worker's exit, even after an outage.
+func (t Ticket) FinishAt(ctx context.Context, store *host.Store, failed bool, at time.Time) error {
 	return t.transition(ctx, store, queue.Running, func(_ *os.Root, r *record) error {
-		r.End = time.Now().UTC()
+		if at.IsZero() || at.After(time.Now()) {
+			at = time.Now()
+		}
+		r.End = at.UTC()
 		r.Failed = failed
 		return nil
 	})

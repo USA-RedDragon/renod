@@ -84,6 +84,12 @@ func (s *snapshot) refresh(root *os.Root, r *record) (bool, error) {
 		return true, err
 	case queue.Running:
 		s.wakeAt(time.Now().Add(15 * time.Second))
+		if len(r.Spec.External) > 0 {
+			if time.Now().Before(r.Deadline) {
+				s.wakeAt(r.Deadline)
+			}
+			return false, nil
+		}
 		return r.recoverRunning(root, s.boot)
 	case queue.Finished:
 		return false, nil
