@@ -127,8 +127,8 @@ func (q *Queue) patch(ctx context.Context, name string, patch map[string]any) er
 	return nil
 }
 
-func (q *Queue) annotate(ctx context.Context, name, key, value string) error {
-	return q.patch(ctx, name, map[string]any{"metadata": map[string]any{"annotations": map[string]string{key: value}}})
+func (q *Queue) annotate(ctx context.Context, job *batchv1.Job, key, value string) error {
+	return q.patch(ctx, job.Name, map[string]any{"metadata": map[string]any{"resourceVersion": job.ResourceVersion, "annotations": map[string]string{key: value}}})
 }
 
 func (q *Queue) lock(ctx context.Context) error {
@@ -174,7 +174,7 @@ func (q *Queue) enqueueLocked(ctx context.Context, repository string, trigger Tr
 			return "", err
 		}
 		outcome, err := q.tryEnqueue(ctx, repository, trigger)
-		if attempt == attempts || !apierrors.IsAlreadyExists(err) {
+		if attempt == attempts || !(apierrors.IsAlreadyExists(err) || apierrors.IsConflict(err) || apierrors.IsNotFound(err)) {
 			return outcome, err
 		}
 	}
@@ -214,7 +214,7 @@ func (q *Queue) tryEnqueue(ctx context.Context, repository string, trigger Trigg
 		switch s, _ := jobState(job); s {
 		case stateQueued:
 			if trigger.urgent() && !Trigger(job.Annotations[annotationTrigger]).urgent() {
-				return AlreadyQueued, q.annotate(ctx, job.Name, annotationTrigger, string(trigger))
+				return AlreadyQueued, q.annotate(ctx, job, annotationTrigger, string(trigger))
 			}
 			return AlreadyQueued, nil
 		case stateRunning:
@@ -226,7 +226,7 @@ func (q *Queue) tryEnqueue(ctx context.Context, repository string, trigger Trigg
 		if !trigger.urgent() {
 			return AlreadyRunning, nil
 		}
-		return Rerun, q.annotate(ctx, running.Name, annotationRerun, string(trigger))
+		return Rerun, q.annotate(ctx, running, annotationRerun, string(trigger))
 	}
 	job := q.template.build(repository, nextName(repository, jobs), trigger, time.Now())
 	if _, err := q.jobs.Create(ctx, job, metav1.CreateOptions{}); err != nil {

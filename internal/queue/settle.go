@@ -36,7 +36,7 @@ func (q *Queue) settle(ctx context.Context, name string) error {
 	if err := q.secrets.Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("delete Secret %s: %w", name, err)
 	}
-	if err := q.annotate(ctx, name, annotationSettled, annotationOn); err != nil {
+	if err := q.annotate(ctx, job, annotationSettled, annotationOn); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil
 		}

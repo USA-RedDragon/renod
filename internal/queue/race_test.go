@@ -2,12 +2,16 @@ package queue_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	batchv1 "k8s.io/api/batch/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 	batchclient "k8s.io/client-go/kubernetes/typed/batch/v1"
@@ -29,6 +33,21 @@ func (c *interleavingClient) List(ctx context.Context, opts metav1.ListOptions) 
 		f()
 	}
 	return list, err
+}
+
+func (c *interleavingClient) Patch(ctx context.Context, name string, pt types.PatchType, data []byte, opts metav1.PatchOptions, subresources ...string) (*batchv1.Job, error) {
+	var patch batchv1.Job
+	if err := json.Unmarshal(data, &patch); err != nil {
+		return nil, err
+	}
+	current, err := c.JobInterface.Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
+	if patch.ResourceVersion != "" && patch.ResourceVersion != current.ResourceVersion {
+		return nil, apierrors.NewConflict(batchv1.Resource("jobs"), name, errors.New("stale patch"))
+	}
+	return c.JobInterface.Patch(ctx, name, pt, data, opts, subresources...)
 }
 
 func (e *env) manual(repo string, afterList func()) {
@@ -73,5 +92,32 @@ func TestIndependentEnqueue(t *testing.T) {
 		e.reconcile()
 		e.finish(repo, batchv1.JobComplete)
 		e.reconcile()
+	}
+}
+
+func TestLateManualRerun(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 1)
+	const repo = "test/late"
+	e.enqueue(repo, queue.TriggerSchedule, queue.Queued)
+	e.reconcile()
+	jobs := e.client.BatchV1().Jobs(namespace)
+	job := e.jobs(repo)[0]
+	job.ResourceVersion = "1"
+	if _, err := jobs.Update(t.Context(), &job, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.manual(repo, func() {
+		e.finish(repo, batchv1.JobComplete)
+		e.reconcile()
+		done := e.jobs(repo)[0]
+		done.ResourceVersion = "2"
+		if _, err := jobs.Update(t.Context(), &done, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	e.reconcile()
+	if e.running(repo) != 1 {
+		t.Error("manual request lost after settlement")
 	}
 }
