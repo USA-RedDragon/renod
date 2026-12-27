@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/uuid"
 	coordination "k8s.io/client-go/kubernetes/typed/coordination/v1"
@@ -43,6 +44,27 @@ func Run(ctx context.Context, client coordination.LeasesGetter, namespace, ident
 	}
 }
 
+type termLock struct {
+	*resourcelock.LeaseLock
+	started <-chan struct{}
+	stop    context.CancelFunc
+}
+
+// After a pause, client-go normally keeps retrying until RenewDeadline even
+// when it has already observed another holder. End this term on that read.
+func (l termLock) Get(ctx context.Context) (*resourcelock.LeaderElectionRecord, []byte, error) {
+	record, data, err := l.LeaseLock.Get(ctx)
+	select {
+	case <-l.started:
+		if apierrors.IsNotFound(err) || err == nil && record.HolderIdentity != l.Identity() {
+			l.stop()
+			return nil, nil, context.Canceled
+		}
+	default:
+	}
+	return record, data, err
+}
+
 func runTerm(ctx context.Context, lock *resourcelock.LeaseLock, m *metrics.Metrics, work func(context.Context)) {
 	// client-go starts the callback asynchronously and ReleaseOnCancel can
 	// release even before its context is canceled. Join the work ourselves.
@@ -50,8 +72,8 @@ func runTerm(ctx context.Context, lock *resourcelock.LeaseLock, m *metrics.Metri
 	defer cancel()
 	started := make(chan struct{})
 	stopped := make(chan struct{})
-	go leaderelection.RunOrDie(ctx, leaderelection.LeaderElectionConfig{
-		Lock:          lock,
+	go leaderelection.RunOrDie(term, leaderelection.LeaderElectionConfig{
+		Lock:          termLock{LeaseLock: lock, started: started, stop: cancel},
 		LeaseDuration: 15 * time.Second,
 		RenewDeadline: 10 * time.Second,
 		RetryPeriod:   time.Second,

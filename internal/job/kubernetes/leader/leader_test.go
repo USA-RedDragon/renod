@@ -77,6 +77,41 @@ func TestHandoverWaitsForWorkers(t *testing.T) {
 	})
 }
 
+func TestObservedHandoverStopsWorkImmediately(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		client := fake.NewClientset()
+		var stale atomic.Bool
+		client.PrependReactor("update", "leases", func(clienttesting.Action) (bool, runtime.Object, error) {
+			if stale.Load() {
+				return true, nil, errors.New("stale renewal")
+			}
+			return false, nil, nil
+		})
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		m := metrics.New(prometheus.NewRegistry())
+		go leader.Run(ctx, client.CoordinationV1(), namespace, leader.Identity(""), m, func(ctx context.Context) { <-ctx.Done() })
+		synctest.Wait()
+		leases := client.CoordinationV1().Leases(namespace)
+		lease, err := leases.Get(ctx, "renovate-server", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := "another-replica"
+		lease.Spec.HolderIdentity = &next
+		if _, err := leases.Update(ctx, lease, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		stale.Store(true)
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if testutil.ToFloat64(m.Leader) != 0 || holder(t, client) != next {
+			t.Fatal("kept working after observing a successor")
+		}
+	})
+}
+
 func TestLossCancelsWorkAndRejoins(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

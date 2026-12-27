@@ -181,18 +181,12 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 	background.Go(func() { gh.RunLocalRetries(ctx) })
 	background.Go(func() {
 		q.lead(ctx, func(term context.Context) {
-			var workers sync.WaitGroup
-			workers.Go(func() { gh.RunRevocations(term) })
+			var scheduled func(context.Context)
 			if cfg.Schedule.Enabled {
 				sweeper := sweep.New(gh, f, enqueueFor(q, queue.TriggerSchedule), m)
-				workers.Go(func() { sweeper.Run(term, cfg.Schedule.Interval) })
+				scheduled = func(ctx context.Context) { sweeper.Run(ctx, cfg.Schedule.Interval) }
 			}
-			q.Run(term, func(err error) {
-				if err != nil {
-					slog.Error("Queue pass failed", "error", err)
-				}
-			})
-			workers.Wait()
+			runTerm(term, q.Controller, gh, scheduled)
 		})
 	})
 	err = srv.Run(ctx, 5*time.Second, 10*time.Second)
@@ -201,4 +195,18 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 	gh.Drain(context.WithoutCancel(ctx))
 	slog.Info("Stopped")
 	return err
+}
+
+func runTerm(term context.Context, q *job.Controller, gh *github.Client, scheduled func(context.Context)) {
+	var workers sync.WaitGroup
+	workers.Go(func() { gh.RunRevocations(term) })
+	if scheduled != nil {
+		workers.Go(func() { scheduled(term) })
+	}
+	q.Run(term, func(err error) {
+		if err != nil {
+			slog.Error("Queue pass failed", "error", err)
+		}
+	})
+	workers.Wait()
 }
