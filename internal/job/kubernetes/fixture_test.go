@@ -22,7 +22,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes/fake"
+	batchclient "k8s.io/client-go/kubernetes/typed/batch/v1"
 	clienttesting "k8s.io/client-go/testing"
 )
 
@@ -122,13 +124,47 @@ func (v *versionedTracker) Update(gvr schema.GroupVersionResource, obj runtime.O
 	return nil
 }
 
-func (f *fixture) backend(issuer runnertest.Issuer) *kubernetes.Runner {
-	return kubernetes.New(f.client, namespace, f.client.BatchV1().Jobs(namespace), f.template, issuer)
+func (f *fixture) backend(issuer runnertest.Issuer) *fixtureRunner {
+	source := &watchSource{JobInterface: f.client.BatchV1().Jobs(namespace)}
+	return &fixtureRunner{Runner: kubernetes.New(f.client, namespace, source, f.template, issuer), source: source}
 }
 
 func (f *fixture) Open(issuer runnertest.Issuer) job.Runner { return f.backend(issuer) }
 func (f *fixture) Check(ctx context.Context) error          { return f.backend(nil).CheckAPI(ctx) }
 func (f *fixture) Restart()                                 { f.client.ClearActions() }
+
+// The fake does not replay events from the LIST version. Deliver the initial
+// notification only after the reflector has registered its watch.
+type fixtureRunner struct {
+	*kubernetes.Runner
+	source *watchSource
+}
+
+type watchSource struct {
+	batchclient.JobInterface
+	initial func()
+}
+
+func (s *watchSource) Watch(ctx context.Context, opts metav1.ListOptions) (watch.Interface, error) {
+	stream, err := s.JobInterface.Watch(ctx, opts)
+	if err == nil && s.initial != nil {
+		s.initial()
+		s.initial = nil
+	}
+	return stream, err
+}
+
+func (r *fixtureRunner) Watch(ctx context.Context, changed func(job.Change)) {
+	first := true
+	r.Runner.Watch(ctx, func(change job.Change) {
+		if first {
+			first = false
+			r.source.initial = func() { changed(change) }
+			return
+		}
+		changed(change)
+	})
+}
 
 func (f *fixture) Finish(id string, result runnertest.Result) {
 	f.t.Helper()

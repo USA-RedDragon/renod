@@ -20,11 +20,16 @@ const (
 func Run(t *testing.T, factory Factory) {
 	t.Helper()
 	for name, scenario := range map[string]func(*suite){
-		"recovery": recovery,
+		"recovery":               recovery,
+		"interrupted settlement": interruptedSettlement,
+		"cleanup pending":        cleanupPending,
+		"unknown start":          unknownStart,
+		"watch":                  watchChanges,
+		"conditional drop":       conditionalDrop,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f := factory(t, Options{TTL: time.Hour, Deadline: time.Minute})
+			f := factory(t, Options{Concurrency: 2, TTL: time.Hour, Deadline: time.Minute})
 			if err := f.Check(t.Context()); err != nil {
 				t.Fatal(err)
 			}

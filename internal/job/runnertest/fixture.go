@@ -12,6 +12,7 @@ import (
 type Factory func(*testing.T, Options) Fixture
 
 type Options struct {
+	Concurrency   int
 	TTL, Deadline time.Duration
 }
 
