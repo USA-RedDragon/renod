@@ -18,6 +18,9 @@ func TestInstallationRepositories(t *testing.T) {
 	t.Parallel()
 	key, text := newKey(t)
 	mux := http.NewServeMux()
+	mux.HandleFunc("DELETE "+revokePath, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("POST /app/installations/7/access_tokens", func(w http.ResponseWriter, r *http.Request) {
 		checkJWT(t, &key.PublicKey, r)
 		var in struct {
@@ -141,6 +144,9 @@ func TestRepositoriesStopsAfterRateLimit(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			mux := http.NewServeMux()
+			mux.HandleFunc("DELETE "+revokePath, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusNoContent)
+			})
 			mux.HandleFunc("GET /app/installations", func(w http.ResponseWriter, _ *http.Request) {
 				fmt.Fprint(w, `[{"id":7},{"id":8}]`)
 			})
@@ -214,6 +220,9 @@ func TestRepositories(t *testing.T) {
 	t.Parallel()
 	_, text := newKey(t)
 	mux := http.NewServeMux()
+	mux.HandleFunc("DELETE "+revokePath, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("GET /app/installations", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("after") == "next-installation" {
 			fmt.Fprint(w, `[{"id":3}]`)

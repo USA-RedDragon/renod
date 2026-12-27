@@ -189,7 +189,7 @@ func TestRevocationBudget(t *testing.T) {
 		start = time.Now()
 		c.RetryRevocations(t.Context())
 		if time.Since(start) != 2*time.Second || calls != 3 {
-			t.Fatal("expected a single two-second retry budget")
+			t.Fatalf("expected a single two-second retry budget; elapsed=%v calls=%d", time.Since(start), calls)
 		}
 		time.Sleep(time.Hour)
 		c.RetryRevocations(t.Context())

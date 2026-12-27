@@ -13,9 +13,13 @@ const revokeTimeout = 2 * time.Second
 
 // RevokeToken invalidates an installation token. An expired or revoked token is already unusable.
 func (c *Client) RevokeToken(ctx context.Context, token string) error {
-	const path = "/installation/token"
 	ctx, cancel := context.WithTimeout(ctx, revokeTimeout)
 	defer cancel()
+	return c.revoke(ctx, token)
+}
+
+func (c *Client) revoke(ctx context.Context, token string) error {
+	const path = "/installation/token"
 	req, err := newRequest(ctx, http.MethodDelete, c.endpoint+path, token, nil)
 	if err != nil {
 		return errors.New("invalid GitHub revocation request")
@@ -56,7 +60,7 @@ func (c *Client) RetryRevocations(ctx context.Context) {
 	c.revokeMu.Unlock()
 	for token, expires := range pending {
 		if time.Now().Before(expires) {
-			if ctx.Err() != nil || c.RevokeToken(ctx, token) != nil {
+			if ctx.Err() != nil || c.revoke(ctx, token) != nil {
 				continue
 			}
 		}
