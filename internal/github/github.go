@@ -52,6 +52,7 @@ func (e *StatusError) Error() string {
 
 // Repository is a repository as the API and webhook payloads describe it.
 type Repository struct {
+	ID            int64  `json:"id"`
 	FullName      string `json:"full_name"`
 	DefaultBranch string `json:"default_branch"`
 	Archived      bool   `json:"archived"`

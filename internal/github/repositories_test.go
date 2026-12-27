@@ -1,6 +1,7 @@
 package github_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,60 @@ import (
 
 	"github.com/USA-RedDragon/renovate-server/internal/github"
 )
+
+func TestInstallationRepositories(t *testing.T) {
+	t.Parallel()
+	key, text := newKey(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /app/installations/7/access_tokens", func(w http.ResponseWriter, r *http.Request) {
+		checkJWT(t, &key.PublicKey, r)
+		var in struct {
+			Repositories []string
+			Permissions  map[string]string
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			t.Error(err)
+		}
+		if len(in.Repositories) != 0 || len(in.Permissions) != 1 || in.Permissions["metadata"] != "read" {
+			t.Errorf("unexpected token scope: %+v", in)
+		}
+		fmt.Fprint(w, `{"token":"metadata-token"}`)
+	})
+	mux.HandleFunc("GET /installation/repositories", func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer metadata-token" {
+			t.Errorf("authorization %q", got)
+		}
+		fmt.Fprint(w, `{"repositories":[{"id":58,"full_name":"example-org/alice","default_branch":"main","archived":true,"fork":true}]}`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c, err := github.New(srv.URL, 42, text, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lister, ok := any(c).(interface {
+		InstallationRepositories(context.Context, int64) ([]github.Repository, error)
+	})
+	if !ok {
+		t.Fatal("client cannot list one installation")
+	}
+	repos, err := lister.InstallationRepositories(t.Context(), 7)
+	if err != nil || len(repos) != 1 {
+		t.Fatalf("repositories = %+v, err = %v", repos, err)
+	}
+	repo := repos[0]
+	raw, err := json.Marshal(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields struct{ ID int64 }
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if fields.ID != 58 || repo.FullName != "example-org/alice" || repo.DefaultBranch != "main" || !repo.Archived || !repo.Fork {
+		t.Errorf("incomplete repository metadata: %+v", repo)
+	}
+}
 
 func TestRepositories(t *testing.T) {
 	t.Parallel()

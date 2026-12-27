@@ -40,7 +40,7 @@ func (c *Client) Repositories(ctx context.Context) ([]Repository, error) {
 	var repos []Repository
 	var errs []error
 	for _, id := range ids {
-		found, err := c.installationRepositories(ctx, id)
+		found, err := c.InstallationRepositories(ctx, id)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("installation %d: %w", id, err))
 			continue
@@ -50,7 +50,8 @@ func (c *Client) Repositories(ctx context.Context) ([]Repository, error) {
 	return repos, errors.Join(errs...)
 }
 
-func (c *Client) installationRepositories(ctx context.Context, id int64) ([]Repository, error) {
+// InstallationRepositories lists the repositories accessible to one installation.
+func (c *Client) InstallationRepositories(ctx context.Context, id int64) ([]Repository, error) {
 	jwt, err := c.jwt()
 	if err != nil {
 		return nil, err
