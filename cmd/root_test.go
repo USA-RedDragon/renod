@@ -179,8 +179,16 @@ func TestRootReportsListenFailure(t *testing.T) {
 
 func TestStandbyServesWithoutDispatching(t *testing.T) {
 	t.Parallel()
-	var elections, passes, sweeps atomic.Int32
+	var elections, passes, sweeps, bindings atomic.Int32
+	var available atomic.Bool
 	kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/renovate-server-provider") {
+			bindings.Add(1)
+			if !available.Load() {
+				http.Error(w, "temporary", http.StatusServiceUnavailable)
+				return
+			}
+		}
 		if providerSecret(t, w, r, "http://"+r.Host) {
 			return
 		}
@@ -228,6 +236,24 @@ func TestStandbyServesWithoutDispatching(t *testing.T) {
 			continue
 		}
 		_ = resp.Body.Close()
+		if !available.Load() && bindings.Load() > 0 {
+			if resp.StatusCode != http.StatusServiceUnavailable || elections.Load() != 0 {
+				t.Error("served before binding")
+			}
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+addr+"/webhook", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hook, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = hook.Body.Close()
+			if hook.StatusCode != http.StatusServiceUnavailable {
+				t.Error("hook admitted before binding")
+			}
+			available.Store(true)
+		}
 		if resp.StatusCode == http.StatusOK && elections.Load() > 0 {
 			scrape = scrapeMetrics(ctx, t, addr)
 			break

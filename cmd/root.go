@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -98,6 +100,7 @@ func namespace(cfg *config.Config) (string, error) {
 
 type jobQueue struct {
 	*job.Controller
+	bind     func(context.Context) error
 	lead     func(context.Context, func(context.Context))
 	checkAPI func(context.Context) error
 }
@@ -120,13 +123,18 @@ func newQueue(ctx context.Context, cfg *config.Config, p *provider, m *metrics.M
 		return nil, err
 	}
 	backend := kubernetes.New(clients.jobs.Jobs(ns), clients.watch.Jobs(ns), clients.secrets.Secrets(ns), clients.cursor.Leases(ns), template, p.issuer)
-	if err := backend.Bind(ctx, p.binding, p.names); err != nil {
-		return nil, err
+	bind := func(ctx context.Context) error {
+		binding, err := p.resolveBinding(ctx)
+		if err != nil {
+			return err
+		}
+		return backend.Bind(ctx, binding, p.names)
 	}
 	if p.retries != nil {
 		p.retries.SetReleaseStore(backend)
 	}
-	return &jobQueue{
+	q := &jobQueue{
+		bind:       bind,
 		Controller: job.NewWithValidation(backend, p.issuer, cfg.Jobs.Concurrency, m, p.valid),
 		lead: func(ctx context.Context, work func(context.Context)) {
 			identity := leader.Identity(os.Getenv("POD_UID"))
@@ -136,7 +144,13 @@ func newQueue(ctx context.Context, cfg *config.Config, p *provider, m *metrics.M
 			})
 		},
 		checkAPI: backend.CheckAPI,
-	}, nil
+	}
+	if p.issuer == nil {
+		if err := q.bindOnce(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return q, nil
 }
 
 
@@ -166,15 +180,35 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	hook := webhook.NewWithTimeout(p.decoder, enqueueFor(q, queue.TriggerWebhook), m, p.timeout)
-	srv := server.New(cfg.HTTP.Bind, cfg.HTTP.Port, hook, registry, q.checkAPI)
-
+	var bound atomic.Bool
+	srv := server.New(cfg.HTTP.Bind, cfg.HTTP.Port, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !bound.Load() {
+			http.Error(w, "queue not ready", http.StatusServiceUnavailable)
+			return
+		}
+		hook.ServeHTTP(w, r)
+	}), registry, func(ctx context.Context) error {
+		if !bound.Load() {
+			return errors.New("queue not ready")
+		}
+		return q.checkAPI(ctx)
+	})
 	ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	var background sync.WaitGroup
-	if p.retries != nil {
-		background.Go(func() { p.retries.RunLocalRetries(ctx) })
-	}
+	var bindErr error
 	background.Go(func() {
+		if err := q.awaitBinding(ctx); err != nil {
+			if ctx.Err() == nil {
+				bindErr = err
+				stop()
+			}
+			return
+		}
+		bound.Store(true)
+		if p.retries != nil {
+			background.Go(func() { p.retries.RunLocalRetries(ctx) })
+		}
 		q.lead(ctx, func(term context.Context) {
 			var scheduled func(context.Context)
 			if cfg.Schedule.Enabled {
@@ -191,7 +225,30 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 		p.retries.Drain(context.WithoutCancel(ctx))
 	}
 	slog.Info("Stopped")
-	return err
+	return errors.Join(err, bindErr)
+}
+
+func (q *jobQueue) awaitBinding(ctx context.Context) error {
+	for delay := time.Second; ; delay = min(2*delay, apiTimeout) {
+		err := q.bindOnce(ctx)
+		if err == nil || errors.Is(err, kubernetes.ErrForeign) || errors.Is(err, errPermanentProvider) {
+			return err
+		}
+		if ctx.Err() == nil {
+			slog.Warn("Cannot bind queue; retrying", "error", err, "delay", delay)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+}
+
+func (q *jobQueue) bindOnce(ctx context.Context) error {
+	attempt, cancel := context.WithTimeout(ctx, apiTimeout)
+	defer cancel()
+	return q.bind(attempt)
 }
 
 func runTerm(term context.Context, q *job.Controller, gh retries, scheduled func(context.Context)) {

@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -24,17 +26,20 @@ type retries interface {
 	Drain(context.Context)
 }
 
+var errPermanentProvider = errors.New("invalid provider identity")
+
 type provider struct {
-	platform vcs.Platform
-	names    vcs.Names
-	binding  vcs.Binding
-	filter   *filter.Filter
-	valid    func(string) bool
-	issuer   issuer
-	lister   vcs.Lister
-	decoder  vcs.Decoder
-	timeout  time.Duration
-	retries  retries
+	principal func(context.Context) (int64, error)
+	platform  vcs.Platform
+	names     vcs.Names
+	binding   vcs.Binding
+	filter    *filter.Filter
+	valid     func(string) bool
+	issuer    issuer
+	lister    vcs.Lister
+	decoder   vcs.Decoder
+	timeout   time.Duration
+	retries   retries
 }
 
 func selectProvider(ctx context.Context, cfg *config.Config, manual bool) (*provider, error) {
@@ -65,4 +70,19 @@ func githubProvider(cfg *config.Config, manual bool) (*provider, error) {
 	p.issuer, p.lister, p.retries = client, client, client
 	p.decoder = &github.Webhook{Secret: []byte(g.WebhookSecret), Filter: p.filter, List: client.InstallationRepositories, AppBotID: client.AppBotID, IgnoreBots: g.IgnoreBots}
 	return p, nil
+}
+
+func (p *provider) resolveBinding(ctx context.Context) (vcs.Binding, error) {
+	b := p.binding
+	if p.principal != nil {
+		id, err := p.principal(ctx)
+		if err != nil {
+			return vcs.Binding{}, fmt.Errorf("identify provider account: %w", err)
+		}
+		if id <= 0 {
+			return vcs.Binding{}, errPermanentProvider
+		}
+		b.Principal = strconv.FormatInt(id, 10)
+	}
+	return b, nil
 }
