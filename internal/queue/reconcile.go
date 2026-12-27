@@ -1,0 +1,157 @@
+package queue
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"time"
+
+	"github.com/USA-RedDragon/renovate-server/internal/github"
+	batchv1 "k8s.io/api/batch/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+)
+
+const startBackoff = time.Minute
+
+func (q *Queue) start(ctx context.Context, job *batchv1.Job) error {
+	repository := job.Annotations[annotationRepository]
+	token, err := q.tokens.RepositoryToken(ctx, repository)
+	if errors.Is(err, github.ErrNotInstalled) {
+		slog.Warn("Dropped a run: the GitHub App cannot access the repository", "repository", repository)
+		policy := metav1.DeletePropagationBackground
+		if err := q.jobs.Delete(ctx, job.Name, metav1.DeleteOptions{PropagationPolicy: &policy}); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("delete Job %s: %w", job.Name, err)
+		}
+		return err
+	}
+	if err != nil {
+		return fmt.Errorf("create the token of %s: %w", repository, err)
+	}
+	secret := tokenSecret(job, token)
+	_, err = q.secrets.Create(ctx, secret, metav1.CreateOptions{})
+	if apierrors.IsAlreadyExists(err) {
+		_, err = q.secrets.Update(ctx, secret, metav1.UpdateOptions{})
+	}
+	if err != nil {
+		return fmt.Errorf("store the token of Job %s: %w", job.Name, err)
+	}
+	if err := q.patch(ctx, job.Name, map[string]any{"spec": map[string]any{"suspend": false}}); err != nil {
+		return err
+	}
+	trigger := job.Annotations[annotationTrigger]
+	q.metrics.RunsStarted.WithLabelValues(trigger).Inc()
+	slog.Info("Run started", "repository", repository, "job", job.Name, "trigger", trigger)
+	return nil
+}
+
+func compareQueued(a, b *batchv1.Job) int {
+	urgency := func(job *batchv1.Job) int {
+		if Trigger(job.Annotations[annotationTrigger]).urgent() {
+			return 0
+		}
+		return 1
+	}
+	queuedAt := func(job *batchv1.Job) time.Time {
+		at, err := time.Parse(time.RFC3339Nano, job.Annotations[annotationQueuedAt])
+		if err != nil {
+			return job.CreationTimestamp.Time
+		}
+		return at
+	}
+	return cmp.Or(cmp.Compare(urgency(a), urgency(b)), queuedAt(a).Compare(queuedAt(b)))
+}
+
+// Reconcile settles finished Jobs and starts waiting ones up to the
+// concurrency limit. It must not run concurrently with itself.
+func (q *Queue) Reconcile(ctx context.Context) error {
+	jobs, err := q.list(ctx, "")
+	if err != nil {
+		return err
+	}
+	var errs []error
+	settled := false
+	for i := range jobs {
+		if s, _ := jobState(&jobs[i]); s == stateFinished && jobs[i].Annotations[annotationSettled] == "" {
+			errs = append(errs, q.settle(ctx, jobs[i].Name))
+			settled = true
+		}
+	}
+	if settled {
+		if jobs, err = q.list(ctx, ""); err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+	}
+
+	var queued []*batchv1.Job
+	running := map[string]bool{}
+	count := 0
+	waiting := map[types.UID]bool{}
+	for i := range jobs {
+		switch s, _ := jobState(&jobs[i]); s {
+		case stateQueued:
+			queued = append(queued, &jobs[i])
+			waiting[jobs[i].UID] = true
+		case stateRunning:
+			running[jobs[i].Labels[labelRepository]] = true
+			count++
+		case stateFinished:
+		}
+	}
+	for uid := range q.retryAt {
+		if !waiting[uid] {
+			delete(q.retryAt, uid)
+		}
+	}
+	slices.SortStableFunc(queued, compareQueued)
+	left := len(queued)
+	for _, job := range queued {
+		if count >= q.concurrency {
+			break
+		}
+		if running[job.Labels[labelRepository]] || time.Now().Before(q.retryAt[job.UID]) {
+			continue
+		}
+		err := q.start(ctx, job)
+		if errors.Is(err, github.ErrNotInstalled) {
+			left--
+			continue
+		}
+		if err != nil {
+			q.metrics.StartFailures.Inc()
+			q.retryAt[job.UID] = time.Now().Add(startBackoff)
+			errs = append(errs, err)
+			continue
+		}
+		running[job.Labels[labelRepository]] = true
+		count++
+		left--
+	}
+	q.metrics.Queued.Set(float64(left))
+	q.metrics.Running.Set(float64(count))
+	return errors.Join(errs...)
+}
+
+// Run reconciles once per interval and after each Enqueue until ctx ends.
+// done is called with the result of each pass.
+func (q *Queue) Run(ctx context.Context, interval time.Duration, done func(error)) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		err := q.Reconcile(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		done(err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		case <-q.wake:
+		}
+	}
+}
