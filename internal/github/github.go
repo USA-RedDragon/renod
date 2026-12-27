@@ -74,12 +74,29 @@ func New(endpoint string, appID int64, privateKey string, client *http.Client) (
 	if err != nil {
 		return nil, err
 	}
+	clientCopy := *client
+	clientCopy.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if !sameOrigin(req.URL, via[0].URL) {
+			return http.ErrUseLastResponse
+		}
+		if client.CheckRedirect != nil {
+			return client.CheckRedirect(req, via)
+		}
+		if len(via) >= 10 {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}
 	return &Client{
 		endpoint: strings.TrimRight(endpoint, "/"),
 		appID:    appID,
 		key:      key,
-		http:     client,
+		http:     &clientCopy,
 	}, nil
+}
+
+func sameOrigin(a, b *url.URL) bool {
+	return a.Scheme == b.Scheme && strings.EqualFold(a.Host, b.Host)
 }
 
 func parseKey(text string) (*rsa.PrivateKey, error) {

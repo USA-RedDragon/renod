@@ -97,6 +97,29 @@ func TestRepositoryToken(t *testing.T) {
 	}
 }
 
+func TestRepositoryTokenRejectsRedirectToOtherOrigin(t *testing.T) {
+	t.Parallel()
+	_, text := newKey(t)
+	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("unexpected request to a different origin")
+		fmt.Fprint(w, `{"id":7}`)
+	}))
+	t.Cleanup(destination.Close)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, destination.URL, http.StatusMovedPermanently)
+	}))
+	t.Cleanup(srv.Close)
+	c, err := github.New(srv.URL, 42, text, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.RepositoryToken(t.Context(), "example-org/alice")
+	var status *github.StatusError
+	if !errors.As(err, &status) || status.Status != http.StatusMovedPermanently {
+		t.Errorf("got %v, want original redirect status", err)
+	}
+}
+
 func TestNewRejectsBadKey(t *testing.T) {
 	t.Parallel()
 	if _, err := github.New("https://api.example.com", 1, "nope", http.DefaultClient); !errors.Is(err, github.ErrInvalidKey) {
