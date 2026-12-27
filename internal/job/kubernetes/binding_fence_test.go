@@ -150,3 +150,22 @@ func TestRejectedBoundStart(t *testing.T) {
 		})
 	}
 }
+
+func TestBindingBeforeCursor(t *testing.T) {
+	t.Parallel()
+	e := newFenceEnv(t, 1)
+	e.enqueue(rollingRepo, queue.TriggerManual, queue.Queued)
+	e.client.ClearActions()
+	p := testPlatform()
+	if _, err := e.bound(p, "1", false); !errors.Is(err, kubernetes.ErrForeign) {
+		t.Fatal("adopted foreign work")
+	}
+	if _, err := e.bound(p, "1", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range e.client.Actions() {
+		if a.GetResource().Resource == "leases" || a.GetVerb() == "patch" || a.GetVerb() == "delete" {
+			t.Fatalf("side effect while binding: %s %s", a.GetVerb(), a.GetResource().Resource)
+		}
+	}
+}

@@ -25,6 +25,7 @@ import (
 	"github.com/USA-RedDragon/configulator/v2"
 	"github.com/USA-RedDragon/renovate-server/cmd"
 	"github.com/USA-RedDragon/renovate-server/internal/config"
+	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs/github"
 	"github.com/spf13/cobra"
@@ -389,4 +390,25 @@ func readJob(body io.Reader) (*batchv1.Job, error) {
 		return nil, err
 	}
 	return job, nil
+}
+
+func TestForeignBindingStopsBeforeElection(t *testing.T) {
+	t.Parallel()
+	var attempts atomic.Int32
+	kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if providerSecret(t, w, r, "https://other.example.com") {
+			attempts.Add(1)
+			return
+		}
+		t.Errorf("request before binding: %s %s", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	defer kube.Close()
+	root, listener := serverCommand(t, kube.URL)
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Execute(); !errors.Is(err, kubernetes.ErrForeign) || attempts.Load() != 1 {
+		t.Fatalf("expected permanent refusal after one attempt, got %v (%d)", err, attempts.Load())
+	}
 }
