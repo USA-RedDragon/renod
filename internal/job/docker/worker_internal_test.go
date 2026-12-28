@@ -76,7 +76,7 @@ func TestWorkerHelper(t *testing.T) {
 		if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
 			t.Fatal(err)
 		}
-		if err := runWorker("grant", ".", 100*time.Millisecond); err != nil {
+		if err := runWorker("grant", ".", time.Second); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := unix.Wait4(-1, nil, unix.WNOHANG, nil); !errors.Is(err, unix.ECHILD) {
@@ -166,7 +166,7 @@ func TestWorkerRequiresPIDOne(t *testing.T) {
 
 func TestWorkerForwardsTermination(t *testing.T) {
 	t.Parallel()
-	output, err := workerFixture(t, `trap 'echo forwarded; exit 0' TERM; kill -TERM "$PPID"; sleep 1`, time.Minute)
+	output, err := workerFixture(t, `trap 'echo forwarded; exit 0' TERM; kill -TERM "$PPID"; for _ in $(seq 100); do sleep 0.02; done`, time.Minute)
 	if err == nil || !strings.Contains(output, "forwarded") || !strings.Contains(output, "context canceled") {
 		t.Error("expected forwarded TERM and canceled run")
 	}

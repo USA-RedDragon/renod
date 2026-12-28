@@ -22,7 +22,11 @@ func TestShortWrite(t *testing.T) {
 	if dir := os.Getenv(key); dir != "" {
 		s := open(t, dir)
 		signal.Ignore(syscall.SIGXFSZ)
-		must(t, unix.Setrlimit(unix.RLIMIT_FSIZE, &unix.Rlimit{Cur: 2, Max: 2}))
+		var limit unix.Rlimit
+		must(t, unix.Getrlimit(unix.RLIMIT_FSIZE, &limit))
+		must(t, unix.Setrlimit(unix.RLIMIT_FSIZE, &unix.Rlimit{Cur: 2, Max: limit.Max}))
+		// A coverage build writes its data files after the test returns.
+		defer func() { must(t, unix.Setrlimit(unix.RLIMIT_FSIZE, &limit)) }()
 		if err := s.Check(t.Context()); !errors.Is(err, unix.EFBIG) {
 			t.Fatalf("ready on full store: %v", err)
 		}
