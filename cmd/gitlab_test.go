@@ -108,7 +108,7 @@ func gitLabConfig(t *testing.T, status int) *config.Config {
 				return
 			}
 			_, _ = fmt.Fprint(w, `{"id":51}`)
-		case "/api/v4/projects/1":
+		case "/api/v4/projects/1", "/api/v4/projects/" + gitLabRepo:
 			_, _ = fmt.Fprint(w, `{"id":1,"path_with_namespace":"example-org/team/library","default_branch":"main","archived":false,"permissions":{"project_access":{"access_level":30}}}`)
 		default:
 			t.Errorf("unexpected GitLab API path: %s", r.URL.Path)
