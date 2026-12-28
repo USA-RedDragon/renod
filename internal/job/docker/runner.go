@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/config"
@@ -20,6 +21,8 @@ type Runner struct {
 	store  *host.Store
 	dir    string
 	engine *Engine
+	warnMu sync.Mutex
+	warned map[string]bool
 }
 
 type settings struct {

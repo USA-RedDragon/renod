@@ -44,18 +44,35 @@ func (q *Runner) List(ctx context.Context) ([]job.Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	for i, run := range runs {
-		if run.State == queue.Running {
-			runs[i], err = q.refresh(ctx, run)
-			if err != nil {
-				return nil, err
+	var stalled []string
+	kept := runs[:0]
+	for _, run := range runs {
+		if run.State == queue.Running && run.ID != "" {
+			latest, err := q.refresh(ctx, run)
+			switch {
+			case err != nil:
+				stalled = append(stalled, run.Name)
+			case latest.ID == "":
+				continue
+			default:
+				run = latest
 			}
+		}
+		kept = append(kept, run)
+	}
+	if len(stalled) != 0 {
+		if err := q.checkEngine(ctx); err != nil {
+			return nil, err
 		}
 	}
 	if err := q.collect(ctx); err != nil {
+		if checkErr := q.checkEngine(ctx); checkErr != nil {
+			return nil, checkErr
+		}
 		slog.Warn("Container cleanup deferred", "error", err)
 	}
-	return runs, nil
+	q.warnStalled(stalled)
+	return kept, nil
 }
 
 func (q *Runner) Finished(ctx context.Context, name string) (job.Run, bool, error) {
@@ -102,7 +119,36 @@ func (q *Runner) inspect(ctx context.Context, t runner.Ticket, id string) (Conta
 	return c, nil
 }
 
+func (q *Runner) warnStalled(names []string) {
+	q.warnMu.Lock()
+	defer q.warnMu.Unlock()
+	if len(names) == 0 {
+		q.warned = nil
+		return
+	}
+	next := make(map[string]bool, len(names))
+	for _, name := range names {
+		if !q.warned[name] {
+			slog.Warn("Cannot confirm container state; retaining slot and credential", "job", name)
+		}
+		next[name] = true
+	}
+	q.warned = next
+}
+
 func (q *Runner) refresh(ctx context.Context, run job.Run) (job.Run, error) {
+	latest, err := q.observe(ctx, run)
+	if err == nil {
+		return latest, nil
+	}
+	// A concurrent observer may have completed or retired this attempt before grant delivery.
+	if current, lookupErr := q.Lookup(ctx, run.Name); lookupErr == nil && (current.ID == "" || current.State == queue.Finished) {
+		return current, nil
+	}
+	return job.Run{}, err
+}
+
+func (q *Runner) observe(ctx context.Context, run job.Run) (job.Run, error) {
 	t, deadline, ok := runner.Attempt(run)
 	if !ok {
 		return job.Run{}, errors.New("missing container attempt")
@@ -123,6 +169,9 @@ func (q *Runner) refresh(ctx context.Context, run job.Run) (job.Run, error) {
 	}
 	if c.State.Running || c.State.Paused {
 		if time.Now().Before(deadline) {
+			if c.State.Status != "running" && c.State.Status != "paused" {
+				return job.Run{}, errors.New("unknown active container state")
+			}
 			run.StartedAt = c.State.StartedAt
 			return run, q.grant(ctx, t)
 		}

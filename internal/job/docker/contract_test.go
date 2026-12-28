@@ -41,7 +41,7 @@ type fixture struct {
 	spec                                       runner.Spec
 	mu                                         sync.Mutex
 	engine                                     string
-	hold                                       func()
+	hold, onInspect                            func()
 	created                                    []*docker.Container
 	calls, exits                               []string
 	offline, loseStart, failDelete, ignoreStop bool
@@ -214,6 +214,10 @@ func (f *fixture) container(w http.ResponseWriter, r *http.Request, path string)
 			continue
 		}
 		if action == "json" {
+			if hook := f.onInspect; hook != nil {
+				f.onInspect = nil
+				hook()
+			}
 			if err := json.NewEncoder(w).Encode(c); err != nil {
 				f.t.Error(err)
 			}

@@ -133,10 +133,30 @@ func TestGC(t *testing.T) {
 func TestForeign(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, runnertest.Options{Deadline: time.Minute, Concurrency: 1})
-	i, _ := f.start()
-	f.created[0].Config.Labels[runLabel] = "foreign"
-	if _, err := f.open(f.t.Context(), i).List(t.Context()); err == nil || len(i.Calls().Released) != 0 || len(f.calls) != 1 {
-		t.Fatal("accepted foreign ownership")
+	i, active := f.start()
+	c := f.created[0]
+	grant := filepath.Join(c.Mounts[0].Source, "grant")
+	if err := os.Remove(grant); err != nil {
+		t.Fatal(err)
+	}
+	c.Config.Labels[runLabel] = "foreign"
+	r := f.open(t.Context(), i)
+	runs, err := r.List(t.Context())
+	if err != nil || len(runs) != 1 || runs[0].ID != active.ID || runs[0].State != queue.Running {
+		t.Fatalf("lost occupied slot: %v", err)
+	}
+	if _, err := os.Stat(grant); !os.IsNotExist(err) || len(i.Calls().Released) != 0 || !slices.Equal(f.calls, []string{startAction}) || f.created[0] != c {
+		t.Fatal("touched foreign container or credential")
+	}
+	c.Config.Labels[runLabel] = active.ID
+	f.reconcile(i)
+	if _, err := os.Stat(grant); err != nil {
+		t.Fatal("did not recover grant", err)
+	}
+	f.Finish(active.ID, runnertest.Success)
+	f.reconcile(i)
+	if len(i.Calls().Released) != 1 || f.created[0] != nil {
+		t.Fatal("did not recover completion")
 	}
 }
 
