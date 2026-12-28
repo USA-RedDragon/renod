@@ -17,6 +17,7 @@ import (
 )
 
 const (
+	cursorParam = "id_after"
 	apiRoot     = "/git/api/v4/"
 	projectsAPI = apiRoot + "projects"
 	userAPI     = apiRoot + "user"
@@ -51,13 +52,25 @@ func TestRepositoriesFollowKeysetLinkAndKeepFlags(t *testing.T) {
 		if query.Get("membership") != "true" || query.Get("min_access_level") != "30" || query.Get("pagination") != "keyset" || query.Get("order_by") != "id" || query.Get("sort") != "asc" {
 			t.Errorf("unexpected project query: %v", query)
 		}
-		if query.Get("id_after") == "2" {
-			_, _ = fmt.Fprint(w, listPageTwo)
+		if query.Get(cursorParam) == "4" {
+			_, _ = fmt.Fprint(w, `[]`)
 			return
 		}
-		query.Set("id_after", "2")
+		page, cursor := listPageOne, "2"
+		if query.Get(cursorParam) == "2" {
+			page, cursor = listPageTwo, "4"
+		}
+		// GitLab CE 19.2 sends these extra defaults and a last cursor to an empty page.
+		query.Set(cursorParam, cursor)
+		query.Set("page", "1")
+		for _, key := range []string{"imported", "owned", "simple", "starred", "statistics", "with_custom_attributes", "with_issues_enabled", "with_merge_requests_enabled"} {
+			if query.Has(key) {
+				t.Errorf("controller copied server pagination default %s into request", key)
+			}
+			query.Set(key, "false")
+		}
 		w.Header().Set("Link", fmt.Sprintf(`<https://%s%s?%s>; rel="next"`, r.Host, projectsAPI, query.Encode()))
-		_, _ = fmt.Fprint(w, listPageOne)
+		_, _ = fmt.Fprint(w, page)
 	})
 	got, err := client.Repositories(t.Context())
 	want := []vcs.Repository{
@@ -77,6 +90,8 @@ func TestRepositoriesNeverFollowUnsafeOrRepeatedLinks(t *testing.T) {
 		`<https://example.com/api/v4/projects?id_after=2>; rel="next"`,
 		`</git/api/v4/user?id_after=2>; rel="next"`,
 		`<?membership=false&id_after=2>; rel="next"`,
+		`<?id_after=2&simple=true>; rel="next"`,
+		`<?id_after=2&page=2>; rel="next"`,
 		`<?id_after=2&private_token=example-worker-token>; rel="next"`,
 		`<?id_after=2>; rel="next", <?id_after=4>; rel="next"`,
 		`<?id_after=2>; rel="next"`,
@@ -85,7 +100,7 @@ func TestRepositoriesNeverFollowUnsafeOrRepeatedLinks(t *testing.T) {
 			t.Parallel()
 			client := apiClient(t, func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Link", link)
-				if r.URL.Query().Has("id_after") {
+				if r.URL.Query().Has(cursorParam) {
 					_, _ = fmt.Fprint(w, listPageTwo)
 					return
 				}

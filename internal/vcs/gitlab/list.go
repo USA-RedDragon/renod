@@ -13,6 +13,7 @@ import (
 )
 
 const (
+	keysetCursor     = "id_after"
 	maxPages         = 1000
 	listingTimeout   = 5 * time.Minute
 	errBadPagination = vcs.UpstreamError("invalid GitLab project pagination")
@@ -56,7 +57,7 @@ func (c *Client) Repositories(ctx context.Context) ([]vcs.Repository, error) {
 			return repos, errors.Join(resultErr, err)
 		}
 		cursor = next
-		query.Set("id_after", strconv.FormatInt(cursor, 10))
+		query.Set(keysetCursor, strconv.FormatInt(cursor, 10))
 	}
 	return repos, errors.Join(resultErr, vcs.UpstreamError("GitLab project page limit exceeded"))
 }
@@ -86,15 +87,34 @@ func (c *Client) nextCursor(headers http.Header, query url.Values, previous int6
 		return 0, errBadPagination
 	}
 	for key, values := range params {
-		if len(values) != 1 || (key != "id_after" && (!query.Has(key) || query.Get(key) != values[0])) {
+		if len(values) != 1 || !validLinkParam(query, key, values[0]) {
 			return 0, errBadPagination
 		}
 	}
-	cursor, err := strconv.ParseInt(params.Get("id_after"), 10, 64)
+	cursor, err := strconv.ParseInt(params.Get(keysetCursor), 10, 64)
 	if err != nil || cursor <= previous {
 		return 0, errBadPagination
 	}
 	return cursor, nil
+}
+
+func validLinkParam(query url.Values, key, value string) bool {
+	if key == keysetCursor {
+		return true
+	}
+	if query.Has(key) {
+		return query.Get(key) == value
+	}
+	// GitLab includes resolved API defaults even in keyset links. These are
+	// validated but not copied; only id_after is taken into the next request.
+	switch key {
+	case "page":
+		return value == "1"
+	case "imported", "owned", "simple", "starred", "statistics", "with_custom_attributes", "with_issues_enabled", "with_merge_requests_enabled":
+		return value == "false"
+	default:
+		return false
+	}
 }
 
 func nextLink(headers []string) (string, error) {
