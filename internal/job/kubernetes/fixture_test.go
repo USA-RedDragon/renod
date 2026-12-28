@@ -36,6 +36,7 @@ type fixture struct {
 	mu            sync.Mutex
 	starts, exits []string
 	gate          func()
+	term          int32
 }
 
 func newFixture(t *testing.T, opts runnertest.Options) runnertest.Fixture {
@@ -129,12 +130,23 @@ func (v *versionedTracker) Update(gvr schema.GroupVersionResource, obj runtime.O
 func (f *fixture) backend(issuer runnertest.Issuer) *fixtureRunner {
 	source := &watchSource{JobInterface: f.client.BatchV1().Jobs(namespace)}
 	client := &launchClient{JobInterface: source, fixture: f}
-	return &fixtureRunner{Runner: kubernetes.New(client, source, f.client.CoreV1().Secrets(namespace), f.template, issuer), source: source}
+	secrets := f.client.CoreV1().Secrets(namespace)
+	leases := f.client.CoordinationV1().Leases(namespace)
+	return &fixtureRunner{Runner: kubernetes.New(client, source, secrets, leases, f.template, issuer), source: source}
 }
 
-func (f *fixture) Open(issuer runnertest.Issuer) job.Runner { return f.backend(issuer) }
-func (f *fixture) Check(ctx context.Context) error          { return f.backend(nil).CheckAPI(ctx) }
-func (f *fixture) Restart()                                 { f.client.ClearActions() }
+func (f *fixture) Open(issuer runnertest.Issuer) job.Runner {
+	r := f.backend(issuer)
+	if issuer != nil {
+		f.term++
+		leader := env{t: f.t, client: f.client, runner: r.Runner}
+		leader.term(f.term)
+	}
+	return r
+}
+
+func (f *fixture) Check(ctx context.Context) error { return f.backend(nil).CheckAPI(ctx) }
+func (f *fixture) Restart()                        { f.client.ClearActions() }
 
 // The fake does not replay events from the LIST version. Deliver the initial
 // notification only after the reflector has registered its watch.

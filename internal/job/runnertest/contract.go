@@ -37,8 +37,10 @@ func Run(t *testing.T, factory Factory) {
 func Handoff(t *testing.T, factory Factory) {
 	t.Helper()
 	run(t, factory, 1, map[string]func(*suite){
+		"superseded plan":        supersededPlan,
 		"handoff during acquire": duringAcquire,
-		"handoff during launch":  func(s *suite) { handoff(s, s.HoldStart) },
+		"handoff during launch":  func(s *suite) { handoff(s, s.HoldStart, false) },
+		"list fences late start": func(s *suite) { handoff(s, s.HoldStart, true) },
 	})
 }
 
