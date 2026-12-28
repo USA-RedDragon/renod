@@ -170,3 +170,36 @@ func TestBindingBeforeCursor(t *testing.T) {
 		}
 	}
 }
+
+func TestDelayedStartWithDamagedSlot(t *testing.T) {
+	t.Parallel()
+	e := boundFence(t)
+	e.reconcile()
+	e.damage(func(j *batchv1.Job) { j.Spec.Template.Spec.Containers = nil })
+	e.queue = job.New(e.runner, e.tokens, 2, e.metrics)
+	e.enqueue(rollingRepo, queue.TriggerSchedule, queue.Queued)
+	var delayed clienttesting.PatchAction
+	e.client.PrependReactor("patch", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		if delayed == nil {
+			delayed, _ = a.(clienttesting.PatchAction)
+			return true, nil, errors.New("lost response")
+		}
+		return false, nil, nil
+	})
+	if err := e.queue.Reconcile(t.Context()); !errors.Is(err, job.ErrStartUnknown) || delayed == nil {
+		t.Fatalf("expected ambiguous start: %v", err)
+	}
+	e.enqueue(metricRepo, queue.TriggerManual, queue.Queued)
+	next, err := e.bound(testPlatform(), "1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.runner = next
+	e.queue = job.New(next, e.tokens, 2, e.metrics)
+	e.term(2)
+	e.reconcile()
+	_, err = e.client.BatchV1().Jobs(namespace).Patch(t.Context(), delayed.GetName(), delayed.GetPatchType(), delayed.GetPatch(), metav1.PatchOptions{})
+	if !apierrors.IsConflict(err) || e.running(damagedRepo) != 1 || e.running(rollingRepo) != 0 || e.running(metricRepo) != 1 {
+		t.Fatalf("late start exceeded two slots or blocked healthy work: %v", err)
+	}
+}
