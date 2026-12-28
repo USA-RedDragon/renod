@@ -84,6 +84,7 @@ func (q *Runner) tryEnqueue(ctx context.Context, repository string, trigger queu
 		if entries[index].Trigger == queue.TriggerRetry {
 			annotations[annotationRetryCount] = ""
 			annotations[annotationNotBefore] = ""
+			annotations[annotationQueuedAt] = time.Now().UTC().Format(time.RFC3339Nano)
 		}
 		_, err := q.patch(ctx, &jobs[index], annotations, nil)
 		return outcome, err

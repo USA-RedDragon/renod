@@ -131,14 +131,13 @@ func describe(j *batchv1.Job) job.Run {
 	}
 	run.Key = j.Labels[labelRepository]
 	run.Trigger = queue.Trigger(j.Annotations[annotationTrigger])
+	run.QueuedAt = j.CreationTimestamp.Time
+	if queuedAt, err := time.Parse(time.RFC3339Nano, j.Annotations[annotationQueuedAt]); err == nil {
+		run.QueuedAt = queuedAt
+	}
 	switch state {
 	case stateQueued:
 		run.State = queue.Waiting
-		queuedAt, err := time.Parse(time.RFC3339Nano, j.Annotations[annotationQueuedAt])
-		if err != nil {
-			queuedAt = j.CreationTimestamp.Time
-		}
-		run.QueuedAt = queuedAt
 	case stateRunning:
 		run.State = queue.Running
 	case stateFinished:

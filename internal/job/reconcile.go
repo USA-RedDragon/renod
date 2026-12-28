@@ -35,7 +35,14 @@ func (q *Controller) start(ctx context.Context, run Run) error {
 	}
 	started, count, err := q.runner.Start(ctx, run, credential)
 	if err == nil && count {
-		observeDuration(q.metrics.QueueWaitDuration, run.QueuedAt, time.Now())
+		queuedAt := started.QueuedAt
+		if queuedAt.IsZero() {
+			queuedAt = run.QueuedAt
+		}
+		if started.Trigger == queue.TriggerRetry && started.NotBefore.After(queuedAt) {
+			queuedAt = started.NotBefore
+		}
+		observeDuration(q.metrics.QueueWaitDuration, queuedAt, time.Now())
 		q.metrics.RunsStarted.WithLabelValues(string(started.Trigger)).Inc()
 		slog.Info("Run started", "repository", started.Repository, "job", started.Name, "trigger", started.Trigger)
 	}
@@ -48,10 +55,12 @@ func (q *Controller) settle(ctx context.Context, run Run, pending bool) error {
 	}
 	defer q.unlock()
 	var trigger queue.Trigger
-	if run.PendingRerun && q.valid(run.Repository) {
-		trigger = run.Rerun
-	} else if _, retry := run.NextRetry(); retry {
-		trigger = queue.TriggerRetry
+	if q.valid(run.Repository) {
+		if run.PendingRerun {
+			trigger = run.Rerun
+		} else if _, retry := run.NextRetry(); retry {
+			trigger = queue.TriggerRetry
+		}
 	}
 	if trigger != "" {
 		if _, err := q.runner.Enqueue(ctx, run.Repository, trigger, &run); err != nil {
@@ -151,11 +160,14 @@ func (q *Controller) dispatch(ctx context.Context, runs []Run) (bool, error) {
 	now := time.Now()
 	for i, e := range runs {
 		values[i] = e.Entry
-		if _, retry := e.NextRetry(); retry {
+		if _, retry := e.NextRetry(); retry && q.valid(e.Repository) {
 			values[i].PendingRerun = true
 		}
-		if e.State == queue.Waiting && e.NotBefore.After(now) && (q.nextRun.IsZero() || e.NotBefore.Before(q.nextRun)) {
-			q.nextRun = e.NotBefore
+		if e.State == queue.Waiting && e.NotBefore.After(now) {
+			values[i].State = queue.Finished
+			if q.nextRun.IsZero() || e.NotBefore.Before(q.nextRun) {
+				q.nextRun = e.NotBefore
+			}
 		}
 		if e.State == queue.Finished && e.CleanupPending {
 			pending++
@@ -177,7 +189,7 @@ func (q *Controller) dispatch(ctx context.Context, runs []Run) (bool, error) {
 			return false, err
 		}
 		run := runs[i]
-		if now.Before(run.NotBefore) || time.Now().Before(q.retryAt[run.ID]) {
+		if time.Now().Before(q.retryAt[run.ID]) {
 			continue
 		}
 		err := q.start(ctx, run)
@@ -258,7 +270,7 @@ func (q *Controller) Run(ctx context.Context, done func(error)) {
 				delay = min(delay, time.Until(at))
 			}
 		}
-		if !q.nextRun.IsZero() && !full {
+		if !q.nextRun.IsZero() {
 			delay = min(delay, time.Until(q.nextRun))
 		}
 		q.wait(ctx, work.ready, full, delay)
