@@ -133,7 +133,7 @@ func TestDedupeAndRerun(t *testing.T) {
 		t.Fatalf("the rerun did not start: %d Jobs", len(e.jobs(repo)))
 	}
 	for _, job := range e.jobs(repo) {
-		if job.Name != first && job.Annotations["renod/trigger"] != "webhook" {
+		if job.Name != first && job.Annotations["renod/trigger"] != string(queue.TriggerWebhook) {
 			t.Errorf("the rerun lost its trigger: %v", job.Annotations)
 		}
 	}

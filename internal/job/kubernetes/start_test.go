@@ -118,10 +118,10 @@ func (e *env) seedPreviousToken() {
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            job.Name,
 			ResourceVersion: "1",
-			Labels:          map[string]string{"app.kubernetes.io/managed-by": "renod"},
-			OwnerReferences: []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: job.Name, UID: job.UID}},
+			Labels:          map[string]string{managedByKey: "renod"},
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: jobKindName, Name: job.Name, UID: job.UID}},
 		},
-		Data: map[string][]byte{"token": []byte(previousToken)},
+		Data: map[string][]byte{tokenDataKey: []byte(previousToken)},
 	}
 	if _, err := e.client.CoreV1().Secrets(namespace).Create(e.t.Context(), secret, metav1.CreateOptions{}); err != nil {
 		e.t.Fatal(err)
@@ -144,7 +144,7 @@ func TestRefreshTokenAfterRestart(t *testing.T) {
 	if len(e.tokens.revoked) != 1 || e.tokens.revoked[0] != previousToken {
 		t.Fatal("superseded token not revoked")
 	}
-	if string(got.Data["token"]) != "token-of-"+recoveryRepo || e.running(recoveryRepo) != 1 {
+	if string(got.Data[tokenDataKey]) != "token-of-"+recoveryRepo || e.running(recoveryRepo) != 1 {
 		t.Fatal("stale token not replaced")
 	}
 }

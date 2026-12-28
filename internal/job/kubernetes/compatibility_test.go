@@ -19,7 +19,6 @@ func TestPreviousRunFormat(t *testing.T) {
 		first   = "renovate-app-d57ebb97bf284a5c"
 		next    = "renovate-app-42c6260c14a08084"
 		hash    = "43d2e89d95079f38"
-		managed = "app.kubernetes.io/managed-by"
 		owner   = "renod"
 		expiry  = "renod/token-expires-by"
 		trigger = "renod/trigger"
@@ -29,7 +28,7 @@ func TestPreviousRunFormat(t *testing.T) {
 	ttl := int32(27)
 	previous := &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: first, Namespace: namespace, UID: "legacy-1", ResourceVersion: "7",
-			Labels:      map[string]string{managed: owner, "renod/repository-hash": hash},
+			Labels:      map[string]string{managedByKey: owner, "renod/repository-hash": hash},
 			Annotations: map[string]string{repoAnnotation: repo, trigger: "schedule", "renod/queued-at": "2026-01-01T00:00:00Z"}},
 		Spec: batchv1.JobSpec{Suspend: &suspended, TTLSecondsAfterFinished: &ttl},
 	}
@@ -37,9 +36,9 @@ func TestPreviousRunFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: first, Namespace: namespace, UID: "legacy-secret", ResourceVersion: "8",
-		Labels: map[string]string{managed: owner}, Annotations: map[string]string{expiry: time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)},
-		OwnerReferences: []metav1.OwnerReference{{Name: first, Kind: "Job", APIVersion: "batch/v1", UID: previous.UID}}},
-		Data: map[string][]byte{"token": []byte(previousToken)}}
+		Labels: map[string]string{managedByKey: owner}, Annotations: map[string]string{expiry: time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)},
+		OwnerReferences: []metav1.OwnerReference{{Name: first, Kind: jobKindName, APIVersion: "batch/v1", UID: previous.UID}}},
+		Data: map[string][]byte{tokenDataKey: []byte(previousToken)}}
 	if err := e.client.Tracker().Add(old); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +49,7 @@ func TestPreviousRunFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !active(current) || current.Spec.TTLSecondsAfterFinished != nil || current.Annotations["renod/ttl-seconds-after-finished"] != "27" || current.Annotations[trigger] != "webhook" || !slices.Equal(e.tokens.revoked, []string{previousToken}) {
+	if !active(current) || current.Spec.TTLSecondsAfterFinished != nil || current.Annotations["renod/ttl-seconds-after-finished"] != "27" || current.Annotations[trigger] != string(queue.TriggerWebhook) || !slices.Equal(e.tokens.revoked, []string{previousToken}) {
 		t.Fatal("did not resume the previous suspended run in place")
 	}
 	e.enqueue(repo, queue.TriggerManual, queue.Rerun)
@@ -70,7 +69,7 @@ func TestPreviousRunFormat(t *testing.T) {
 		t.Fatal("previous Secret retained")
 	}
 	stored, err := secrets.Get(t.Context(), next, metav1.GetOptions{})
-	if err != nil || len(stored.OwnerReferences) != 1 || stored.OwnerReferences[0].UID != successor.UID || string(stored.Data["token"]) != "token-of-"+repo || stored.Annotations[expiry] == "" {
+	if err != nil || len(stored.OwnerReferences) != 1 || stored.OwnerReferences[0].UID != successor.UID || string(stored.Data[tokenDataKey]) != "token-of-"+repo || stored.Annotations[expiry] == "" {
 		t.Fatalf("incorrect successor credential: %v", err)
 	}
 }
