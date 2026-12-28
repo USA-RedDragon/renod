@@ -12,6 +12,11 @@ const { command, args, env } = JSON.parse(execFileSync('yq', [
   '-o=json', '.spec.template.spec.containers[] | select(.name == "renovate")', manifest,
 ]));
 assert.equal(command, undefined, 'retain the image entrypoint');
+
+test('the example Job embeds the canonical wrapper bytes', () => {
+  const script = fs.readFileSync(path.join(__dirname, '..', 'internal', 'job', 'worker', 'renovate-worker.cjs'));
+  assert.ok(Buffer.from(args.at(-1)).equals(script), 'run go generate ./internal/job/worker');
+});
 const entrypoint = process.env.RENOVATE_TEST_ENTRYPOINT;
 const argv = [...(entrypoint ? [entrypoint, '--'] : []), ...(args ?? ['renovate'])];
 const repo = 'example-org/example-repo';
@@ -81,14 +86,53 @@ function fixture(t, scenario, repository = repo) {
   };
 }
 
-function run(t, scenario, repository) {
+function hostInvocation(...command) {
+  return [...args, '--', '--inherit-worker-group', ...command];
+}
+
+function run(t, scenario, repository, invocation = argv) {
   const { root, temp, options } = fixture(t, scenario, repository);
-  const result = spawnSync(argv[0], argv.slice(1), { ...options, encoding: 'utf8', timeout: 5000 });
+  if (invocation !== argv) options.env.RENOVATE_EXIT_CODE_FOR_ERRORS = 'false';
+  if (scenario.cleanupFailure) {
+    const inject = "import fs from 'node:fs'; fs.rmSync = () => { throw new Error('synthetic cleanup failure'); };";
+    options.env.NODE_OPTIONS = `--import=data:text/javascript,${encodeURIComponent(inject)}`;
+  }
+  const result = spawnSync(invocation[0], invocation.slice(1), { ...options, encoding: 'utf8', timeout: 5000 });
   assert.ifError(result.error);
   assert.equal(result.signal, null);
-  assert.deepEqual(fs.readdirSync(temp), root === temp ? ['renovate'] : [], 'remove the private log directory');
+  const remaining = fs.readdirSync(temp);
+  if (scenario.cleanupFailure) {
+    assert.ok(remaining.some((name) => name.startsWith('renovate-worker-')), 'inject a cleanup failure');
+  } else {
+    assert.deepEqual(remaining, root === temp ? ['renovate'] : [], 'remove the private log directory');
+  }
   return result;
 }
+
+test('executes the configured command and forwards literal arguments', (t) => {
+  const forwarded = ['space separated', '', '--inherit-worker-group', '$(not-a-command); *'];
+  const script = 'process.stdout.write(JSON.stringify([process.argv.slice(1), process.env.RENOVATE_EXIT_CODE_FOR_ERRORS]))';
+  const result = run(t, {}, repo, hostInvocation(process.execPath, '-e', script, '--', ...forwarded));
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), [forwarded, 'true']);
+});
+
+test('never exposes a direct child exit 75 as a rate-limit retry', (t) => {
+  for (const invocation of [argv, hostInvocation('renovate')]) {
+    const result = run(t, { exit: 75, privateLog: line(finished) }, repo, invocation);
+    assert.equal(result.status, 4, result.stderr);
+  }
+});
+
+test('does not retry when private log cleanup fails', (t) => {
+  const result = run(t, { exit: 4, privateLog: line(finished), cleanupFailure: true });
+  assert.equal(result.status, 4);
+  assert.deepEqual(result.stderr.split('\n'), [
+    'stderr from Renovate',
+    'renod: private log cleanup failed; rate-limit retries disabled for this run',
+    '',
+  ]);
+});
 
 test('maps exactly one terminal rate-limit record for the expected repository', (t) => {
   const result = run(t, {
@@ -144,7 +188,7 @@ for (const [name, privateLog, stdout, repository] of [
 for (const [signal, group] of [['SIGTERM', false], ['SIGINT', false], ['SIGTERM', true], ['SIGINT', true]]) {
   test(group ? `inherits the local supervisor's group for ${signal}` : `forwards ${signal} to the worker process group and preserves signal exit`, async (t) => {
     const { root, options } = fixture(t, { signal, privateLog: line(finished) });
-    const cmd = group ? [...args, '--', '--inherit-worker-group'] : argv;
+    const cmd = group ? hostInvocation('renovate') : argv;
     const child = spawn(cmd[0], cmd.slice(1), { ...options, detached: group, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';

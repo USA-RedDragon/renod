@@ -32,6 +32,7 @@ spec:
             - node
             - --input-type=commonjs
             - -e
+            # Generated from internal/job/worker/renovate-worker.cjs; run go generate ./internal/job/worker.
             - |
               const { spawn } = require('node:child_process');
               const { randomUUID } = require('node:crypto');
@@ -39,7 +40,8 @@ spec:
               const { tmpdir, constants } = require('node:os');
               const { join, relative } = require('node:path');
 
-              const env = { ...process.env };
+              const rateLimitExitCode = 75;
+              const env = { ...process.env, RENOVATE_EXIT_CODE_FOR_ERRORS: 'true' };
               const normalized = (path) => path === path.toLowerCase().trim();
               let directory;
               let log;
@@ -81,8 +83,11 @@ spec:
               }
 
               // The local runner already owns the process group and its deadline.
-              const inheritedGroup = process.argv[1] === '--inherit-worker-group';
-              const worker = spawn('renovate', [], { env, stdio: 'inherit', detached: !inheritedGroup });
+              const args = process.argv.slice(1);
+              const inheritedGroup = args[0] === '--inherit-worker-group';
+              if (inheritedGroup) args.shift();
+              const [command = 'renovate', ...workerArgs] = args;
+              const worker = spawn(command, workerArgs, { env, stdio: 'inherit', detached: !inheritedGroup });
               let interrupted = false;
               const handlers = new Map(['SIGTERM', 'SIGINT'].map((signal) => [signal, () => {
                 interrupted = true;
@@ -97,13 +102,20 @@ spec:
               worker.on('error', (error) => { launchError = error; });
               worker.on('close', (code, signal) => {
                 let status = launchError ? (launchError.code === 'ENOENT' ? 127 : 126) : code;
+                // Only the wrapper can report the reserved retry status.
+                if (status === rateLimitExitCode) status = 4;
                 try {
-                  if (code === 4 && !interrupted && rateLimited()) status = 75;
+                  if (code === 4 && !interrupted && rateLimited()) status = rateLimitExitCode;
                 } catch {
                   // Malformed or unreadable logs are not enough to classify the failure.
                 } finally {
                   if (directory) {
-                    try { fs.rmSync(directory, { recursive: true, force: true }); } catch {}
+                    try {
+                      fs.rmSync(directory, { recursive: true, force: true });
+                    } catch {
+                      if (status === rateLimitExitCode) status = code;
+                      if (log) console.error('renod: private log cleanup failed; rate-limit retries disabled for this run');
+                    }
                   }
                 }
                 for (const [name, handler] of handlers) process.removeListener(name, handler);
@@ -114,6 +126,7 @@ spec:
                   process.exitCode = status;
                 }
               });
+            # End generated Renovate wrapper.
           env:
             - name: RENOVATE_BINARY_SOURCE
               value: global
