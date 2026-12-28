@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -65,7 +66,7 @@ func TestExampleTemplate(t *testing.T) {
 	j := e.jobs(repo)[0]
 	vars := j.Spec.Template.Spec.Containers[0].Env
 	if !slices.ContainsFunc(vars, func(v corev1.EnvVar) bool {
-		return v.Name == "RENOVATE_EXIT_CODE_FOR_ERRORS" && v.Value == "true"
+		return v.Name == "RENOVATE_EXIT_CODE_FOR_ERRORS" && v.Value == strconv.FormatBool(true)
 	}) {
 		t.Error("example template does not make Renovate return failures for repository aborts")
 	}
