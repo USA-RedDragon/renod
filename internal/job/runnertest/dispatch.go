@@ -10,6 +10,7 @@ import (
 
 	"github.com/USA-RedDragon/renovate-server/internal/job"
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
@@ -124,7 +125,8 @@ func transientFailure(s *suite) {
 // Tie urgent timestamps in the snapshot, preserving the backend's input order.
 type tiedSnapshot struct {
 	job.Runner
-	order []string
+	order  []string
+	queued map[string]time.Time
 }
 
 func (r *tiedSnapshot) List(ctx context.Context) ([]job.Run, error) {
@@ -133,15 +135,24 @@ func (r *tiedSnapshot) List(ctx context.Context) ([]job.Run, error) {
 		return nil, err
 	}
 	if len(r.order) == 0 {
+		r.queued = make(map[string]time.Time)
 		at := time.Now()
 		for i := range runs {
 			if runs[i].Trigger != queue.TriggerSchedule {
+				r.queued[runs[i].ID] = runs[i].QueuedAt
 				runs[i].QueuedAt = at
 				r.order = append(r.order, runs[i].ID)
 			}
 		}
 	}
 	return runs, nil
+}
+
+func (r *tiedSnapshot) Start(ctx context.Context, run job.Run, credential vcs.Credential) (job.Run, bool, error) {
+	if at, ok := r.queued[run.ID]; ok {
+		run.QueuedAt = at
+	}
+	return r.Runner.Start(ctx, run, credential)
 }
 
 func priority(s *suite) {
