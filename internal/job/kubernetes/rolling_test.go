@@ -1,6 +1,7 @@
 package kubernetes_test
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
@@ -27,6 +28,7 @@ func (e *env) upgrade() *kubernetes.Runner {
 	if err != nil {
 		e.t.Fatal(err)
 	}
+	e.runner = r
 	e.queue = job.New(r, e.tokens, 1, e.metrics)
 	return r
 }
@@ -58,8 +60,8 @@ func (e *env) checkRollingRun(repo string, wantJob, wantToken vcs.Binding) batch
 	return j
 }
 
-// 994eec3 ignores extra labels, patches reruns and writes back the existing Secret.
-func (e *env) rollback(name string) {
+// Both older releases ignore extra labels and write back the existing Secret.
+func (e *env) rollback(j batchv1.Job) {
 	e.t.Helper()
 	ctx := e.t.Context()
 	secrets := e.client.CoreV1().Secrets(namespace)
@@ -69,14 +71,14 @@ func (e *env) rollback(name string) {
 	}
 	const key = "pending.json"
 	if string(s.Data[key]) != `[{"value":"old","expires_by":"2100-01-01T00:00:00Z"},{"value":"new","expires_by":"2100-01-01T00:00:00Z"}]` {
-		e.t.Fatal("revocations no longer readable by 994eec3")
+		e.t.Fatal("legacy revocation encoding changed")
 	}
 	s.Data[key] = []byte(`[{"value":"new","expires_by":"2100-01-01T00:00:00Z"}]`)
 	if _, err := secrets.Update(ctx, s, metav1.UpdateOptions{}); err != nil {
 		e.t.Fatal(err)
 	}
-	data := []byte(`{"metadata":{"annotations":{"renovate-server/rerun":"manual"}}}`)
-	if _, err := e.client.BatchV1().Jobs(namespace).Patch(ctx, name, types.MergePatchType, data, metav1.PatchOptions{}); err != nil {
+	data := []byte(fmt.Sprintf(`{"metadata":{"resourceVersion":%q,"annotations":{"renovate-server/rerun":"manual"}}}`, j.ResourceVersion))
+	if _, err := e.client.BatchV1().Jobs(namespace).Patch(ctx, j.Name, types.MergePatchType, data, metav1.PatchOptions{}); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -95,7 +97,15 @@ func (e *env) checkRollingReleases(want vcs.Binding) {
 
 func TestRollingUpgradeRollback(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, 1)
+	for version, cursor := range map[string]bool{"v0.3.2": false, "397a45e": true} {
+		t.Run(version, func(t *testing.T) { t.Parallel(); rollingUpgrade(t, cursor) })
+	}
+}
+
+func rollingUpgrade(t *testing.T, withCursor bool) {
+	t.Helper()
+	e := newFenceEnv(t, 1)
+	e.term(1)
 	ctx := t.Context()
 	old := vcs.Credential{Value: "old", ExpiresBy: rollingExpiry}
 	fresh := vcs.Credential{Value: "new", ExpiresBy: rollingExpiry}
@@ -110,7 +120,14 @@ func TestRollingUpgradeRollback(t *testing.T) {
 	}
 	e.checkRollingReleases(vcs.Binding{})
 	legacy := e.queue
+	leases := e.client.CoordinationV1().Leases(namespace)
+	if !withCursor {
+		if err := leases.Delete(ctx, cursorLease, metav1.DeleteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	r := e.upgrade()
+	e.term(2)
 	pending(t, r, old)
 	e.enqueue("example-org/app", queue.TriggerSchedule, queue.AlreadyRunning)
 	const current = "example-org/current"
@@ -130,8 +147,28 @@ func TestRollingUpgradeRollback(t *testing.T) {
 	binding := vcs.NewBinding(testPlatform(), "1", true)
 	second := e.checkRollingRun(current, binding, binding)
 	e.checkRollingReleases(binding)
-	e.rollback(second.Name)
+	e.term(3)
+	e.rollback(second)
+	waiting := e.jobs(late)[0]
+	cursor, err := leases.Get(ctx, cursorLease, metav1.GetOptions{})
+	if err != nil || cursor.Spec.LeaseTransitions == nil || *cursor.Spec.LeaseTransitions != 2 {
+		t.Fatal("upgrade did not establish term 2")
+	}
+	if withCursor {
+		*cursor.Spec.LeaseTransitions = 3
+		cursor.Annotations["renovate-server/pending-job"] = waiting.Name
+		cursor.Annotations["renovate-server/pending-uid"] = string(waiting.UID)
+		if _, err = leases.Update(ctx, cursor, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	r = e.upgrade()
+	e.term(4)
+	e.reconcile()
+	stale := []byte(fmt.Sprintf(`{"metadata":{"resourceVersion":%q},"spec":{"suspend":false}}`, waiting.ResourceVersion))
+	if _, err = e.client.BatchV1().Jobs(namespace).Patch(ctx, waiting.Name, types.MergePatchType, stale, metav1.PatchOptions{}); !apierrors.IsConflict(err) {
+		t.Fatalf("late rollback start not fenced: %v", err)
+	}
 	pending(t, r, fresh)
 	e.checkRollingReleases(binding)
 	if e.checkRollingRun(current, binding, binding).UID != second.UID {
