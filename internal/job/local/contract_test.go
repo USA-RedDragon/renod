@@ -86,7 +86,11 @@ func newFixture(t *testing.T, opts runnertest.Options) runnertest.Fixture {
 		if err := os.Mkdir(bin, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(bin, "node"), []byte(fakeNode), 0o700); err != nil {
+		path := filepath.Join(bin, "node")
+		if err := os.WriteFile(path, []byte(fakeNode), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
