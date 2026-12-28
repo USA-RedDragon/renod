@@ -14,6 +14,7 @@ import (
 	"github.com/USA-RedDragon/renod/internal/job"
 	"github.com/USA-RedDragon/renod/internal/job/docker"
 	"github.com/USA-RedDragon/renod/internal/job/runnertest"
+	"github.com/USA-RedDragon/renod/internal/job/worker"
 	"github.com/USA-RedDragon/renod/internal/metrics"
 	"github.com/USA-RedDragon/renod/internal/queue"
 	"github.com/prometheus/client_golang/prometheus"
@@ -98,6 +99,37 @@ func TestRemoved(t *testing.T) {
 	runs, err := f.open(f.t.Context(), i).List(t.Context())
 	if err != nil || len(runs) != 1 || !runs[0].Settled || !runs[0].Failed || len(i.Calls().Released) != 1 || len(f.created) != 1 {
 		t.Fatalf("did not settle lost container: %v", err)
+	}
+}
+
+func TestRateLimitRequiresConfirmedExit(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		modify func(*docker.ContainerState)
+	}{
+		{"dead status", func(s *docker.ContainerState) { s.Status = "dead" }},
+		{"dead flag", func(s *docker.ContainerState) { s.Dead = true }},
+		{"out of memory", func(s *docker.ContainerState) { s.OOMKilled = true }},
+		{"missing finish", func(s *docker.ContainerState) { s.FinishedAt = time.Time{} }},
+		{"missing start", func(s *docker.ContainerState) { s.StartedAt = time.Time{} }},
+		{"engine error", func(s *docker.ContainerState) { s.Error = "runtime failure" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, runnertest.Options{Deadline: time.Minute, Concurrency: 1, TTL: time.Hour, RetryOnRateLimit: true})
+			i, active := f.start()
+			f.mu.Lock()
+			state := &f.created[0].State
+			*state = docker.ContainerState{Status: "exited", ExitCode: worker.RateLimitExitCode, StartedAt: active.StartedAt, FinishedAt: time.Now()}
+			tc.modify(state)
+			f.mu.Unlock()
+			f.reconcile(i)
+			runs, err := f.open(t.Context(), i).List(t.Context())
+			if err != nil || len(runs) != 1 || !runs[0].Settled || !runs[0].Failed {
+				t.Fatalf("want one settled failure without retry, got %v: %v", runs, err)
+			}
+		})
 	}
 }
 

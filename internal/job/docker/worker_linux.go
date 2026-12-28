@@ -14,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/USA-RedDragon/renod/internal/job/worker"
 )
 
 // Worker waits for authorization and supervises one job as container PID 1.
@@ -49,7 +51,17 @@ func runWorker(path, scratch string, grace time.Duration) error {
 			return err
 		}
 	}
-	exe, err := exec.LookPath(g.Command[0])
+	command := g.Command
+	var exe string
+	if g.RetryOnRateLimit {
+		exe, err = exec.LookPath("node")
+		if err != nil {
+			return fmt.Errorf("rate-limit retry requires node in the worker image: %w", err)
+		}
+		command = worker.Wrap(exe, command)
+	} else {
+		exe, err = exec.LookPath(command[0])
+	}
 	if err != nil {
 		return err
 	}
@@ -73,8 +85,8 @@ func runWorker(path, scratch string, grace time.Duration) error {
 		_ = writer.Close()
 		return err
 	}
-	proc, err := os.StartProcess(exe, g.Command, attr)
-	_ = writer.Close()
+	proc, err := os.StartProcess(exe, command, attr)
+	closeErr := writer.Close()
 	if err != nil {
 		return err
 	}
@@ -88,17 +100,37 @@ func runWorker(path, scratch string, grace time.Duration) error {
 		logged <- err
 	}()
 	result := superviseWorker(ctx, proc.Pid, changed, grace)
-	if err := syscall.Kill(-proc.Pid, syscall.SIGKILL); err == nil {
-		for {
-			if _, err = syscall.Wait4(-proc.Pid, nil, 0, nil); err != nil && !errors.Is(err, syscall.EINTR) {
-				break
-			}
+	groupErr := cleanWorkerGroup(proc.Pid)
+	// A detached descendant may keep the log pipe open until the PID namespace exits.
+	deadlineErr := reader.SetReadDeadline(time.Now().Add(time.Second))
+	releaseErr, logErr := proc.Release(), <-logged
+	if exit, ok := result.(workerExitStatus); g.RetryOnRateLimit && ok && int(exit) == worker.RateLimitExitCode {
+		if cleanupErr := errors.Join(ctx.Err(), groupErr, deadlineErr, closeErr, reader.Close(), releaseErr, logErr); cleanupErr != nil {
+			return cleanupErr
+		}
+		return workerRateLimited{}
+	}
+	return errors.Join(result, releaseErr, logErr)
+}
+
+func cleanWorkerGroup(pid int) error {
+	if err := syscall.Kill(-pid, syscall.SIGKILL); errors.Is(err, syscall.ESRCH) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	for {
+		if _, err := syscall.Wait4(-pid, nil, 0, nil); errors.Is(err, syscall.ECHILD) {
+			return nil
+		} else if err != nil && !errors.Is(err, syscall.EINTR) {
+			return err
 		}
 	}
-	// A detached descendant may keep the log pipe open until the PID namespace exits.
-	_ = reader.SetReadDeadline(time.Now().Add(time.Second))
-	return errors.Join(result, proc.Release(), <-logged)
 }
+
+type workerExitStatus int
+
+func (exit workerExitStatus) Error() string { return fmt.Sprintf("worker exit status %d", exit) }
 
 // PID 1 is the sole waiter: using Process.Wait concurrently could lose the main status.
 func reapWorker(leader int) (bool, error) {
@@ -119,7 +151,7 @@ func reapWorker(leader int) (bool, error) {
 				return true, fmt.Errorf("worker killed by %s", status.Signal())
 			}
 			if status.ExitStatus() != 0 {
-				return true, fmt.Errorf("worker exit status %d", status.ExitStatus())
+				return true, workerExitStatus(status.ExitStatus())
 			}
 			return true, nil
 		}
@@ -140,7 +172,10 @@ func superviseWorker(ctx context.Context, pid int, changed <-chan os.Signal, gra
 			kill = nil
 		case <-changed:
 			if done, result := reapWorker(pid); done {
-				return errors.Join(ctx.Err(), result)
+				if err := ctx.Err(); err != nil {
+					return errors.Join(err, result)
+				}
+				return result
 			}
 		}
 	}

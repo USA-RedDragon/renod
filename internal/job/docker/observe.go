@@ -11,6 +11,7 @@ import (
 	"github.com/USA-RedDragon/renod/internal/job"
 	"github.com/USA-RedDragon/renod/internal/job/host"
 	"github.com/USA-RedDragon/renod/internal/job/host/runner"
+	"github.com/USA-RedDragon/renod/internal/job/worker"
 	"github.com/USA-RedDragon/renod/internal/queue"
 )
 
@@ -167,6 +168,7 @@ func (q *Runner) observe(ctx context.Context, run job.Run) (job.Run, error) {
 	if err != nil {
 		return job.Run{}, err
 	}
+	terminated := false
 	if c.State.Running || c.State.Paused {
 		if time.Now().Before(deadline) {
 			if c.State.Status != "running" && c.State.Status != "paused" {
@@ -179,13 +181,26 @@ func (q *Runner) observe(ctx context.Context, run job.Run) (job.Run, error) {
 		if err != nil {
 			return job.Run{}, err
 		}
+		terminated = true
 	}
 	state := c.State
 	if state.Status != "exited" && state.Status != "dead" {
 		return job.Run{}, errors.New("unknown container state")
 	}
+	if !terminated && state.confirmedRateLimit(deadline) {
+		if err := t.FinishRateLimitedAt(ctx, q.store, state.StartedAt, state.FinishedAt); err != nil {
+			return job.Run{}, err
+		}
+		return q.Lookup(ctx, t.Name)
+	}
 	failed := state.ExitCode != 0 || state.OOMKilled || state.Dead || state.Status == "dead" || !state.FinishedAt.Before(deadline)
 	return q.finish(ctx, t, failed, state)
+}
+
+func (s ContainerState) confirmedRateLimit(deadline time.Time) bool {
+	return s.ExitCode == worker.RateLimitExitCode && s.Status == "exited" && s.Error == "" &&
+		!s.Running && !s.Paused && !s.Restarting && !s.OOMKilled && !s.Dead &&
+		!s.StartedAt.IsZero() && !s.FinishedAt.Before(s.StartedAt) && s.FinishedAt.Before(deadline)
 }
 
 func (q *Runner) finish(ctx context.Context, t runner.Ticket, failed bool, state ContainerState) (job.Run, error) {

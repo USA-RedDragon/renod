@@ -76,31 +76,40 @@ func TestWorkerHelper(t *testing.T) {
 		if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
 			t.Fatal(err)
 		}
-		if err := runWorker("grant", ".", time.Second); err != nil {
-			t.Fatal(err)
-		}
+		runErr := runWorker("grant", ".", time.Second)
 		if _, err := unix.Wait4(-1, nil, unix.WNOHANG, nil); !errors.Is(err, unix.ECHILD) {
 			t.Fatal("remaining descendants")
+		}
+		if runErr != nil {
+			if code := WorkerExitCode(runErr); code != 1 {
+				os.Exit(code)
+			}
+			t.Fatal(runErr)
 		}
 	}
 }
 
 func workerFixture(t *testing.T, script string, duration time.Duration) (string, error) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "grant")
 	grant := workerGrant{Token: "fixture-token", Command: []string{"sh", "-c", script}, Deadline: time.Now().Add(duration), Env: map[string]string{"MODE": "overlay"}}
 	data, err := json.Marshal(grant)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(path, data, 0600); err != nil {
+	return runWorkerFixture(t, data, "/usr/bin:/bin")
+}
+
+func runWorkerFixture(t *testing.T, data []byte, searchPath string) (string, error) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "grant")
+	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/proc/self/exe", "-test.run=^TestWorkerHelper$")
 	cmd.Dir = filepath.Dir(path)
-	cmd.Env = []string{"TEST_CONTAINER_SUBREAPER=1", "IMAGE=tool", "MODE=default", "PATH=/usr/bin:/bin"}
+	cmd.Env = []string{"TEST_CONTAINER_SUBREAPER=1", "IMAGE=tool", "MODE=default", "PATH=" + searchPath, "TMPDIR=" + cmd.Dir}
 	cmd.WaitDelay = time.Second
 	output, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
@@ -122,6 +131,47 @@ func TestWorkerNonzeroExit(t *testing.T) {
 	output, err := workerFixture(t, "exit 17", time.Minute)
 	if err == nil || !strings.Contains(output, "exit status 17") {
 		t.Error("lost primary exit status")
+	}
+}
+
+func TestWorkerRateLimitStatus(t *testing.T) {
+	t.Parallel()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("requires node for the embedded wrapper")
+	}
+	const event = `{"msg":"Repository finished","repository":"org/repo","result":"rate-limit-exceeded","exitCode":4}`
+	const script = `test "$1" = 'space and --flag' || exit 17; printf '%s\n' "$2" | tee "$RENOVATE_LOG_FILE"; exit 4`
+	for _, tc := range []struct {
+		name       string
+		optIn      bool
+		searchPath string
+		script     string
+		want       int
+		diagnostic string
+	}{
+		{"confirmed", true, filepath.Dir(node) + ":/usr/bin:/bin", script, 75, event},
+		{"missing node", true, t.TempDir(), script, 1, "requires node"},
+		{"disabled without node", false, t.TempDir(), "exit 75", 1, "worker exit status 75"},
+		{"direct 75", true, filepath.Dir(node) + ":/usr/bin:/bin", "exit 75", 1, "worker exit status"},
+		{"stdout is not evidence", true, filepath.Dir(node) + ":/usr/bin:/bin", `printf '%s\n' "$2"; exit 4`, 1, "worker exit status 4"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			data, err := json.Marshal(map[string]any{
+				"Token": "fixture-token", "Command": []string{"/bin/sh", "-c", tc.script, "fixture", "space and --flag", event},
+				"Deadline": time.Now().Add(time.Minute), "Env": map[string]string{"RENOVATE_REPOSITORIES": "org/repo"},
+				"RetryOnRateLimit": tc.optIn,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			output, err := runWorkerFixture(t, data, tc.searchPath)
+			var status *exec.ExitError
+			if !errors.As(err, &status) || status.ExitCode() != tc.want || !strings.Contains(output, tc.diagnostic) {
+				t.Fatalf("want status %d and %q, got %v: %s", tc.want, tc.diagnostic, err, output)
+			}
+		})
 	}
 }
 

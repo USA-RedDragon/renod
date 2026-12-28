@@ -68,10 +68,10 @@ type Container struct {
 }
 
 type ContainerState struct {
-	Status                           string
-	Running, Paused, Dead, OOMKilled bool
-	ExitCode                         int
-	StartedAt, FinishedAt            time.Time
+	Status, Error                                string
+	Running, Paused, Dead, OOMKilled, Restarting bool
+	ExitCode                                     int
+	StartedAt, FinishedAt                        time.Time
 }
 
 func validID(id string) bool { return len(id) == 64 && strings.Trim(id, "0123456789abcdef") == "" }

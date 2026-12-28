@@ -99,7 +99,7 @@ func (q *Runner) grant(ctx context.Context, t runner.Ticket) error {
 		if err != nil {
 			return err
 		}
-		data, err := json.Marshal(workerGrant{Token: exec.Credential.Value, Deadline: exec.Deadline, Command: exec.Command, Env: env})
+		data, err := json.Marshal(workerGrant{Token: exec.Credential.Value, Deadline: exec.Deadline, Command: exec.Command, Env: env, RetryOnRateLimit: exec.RetryOnRateLimit})
 		if err != nil {
 			return err
 		}
