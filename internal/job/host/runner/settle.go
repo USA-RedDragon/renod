@@ -51,6 +51,17 @@ func (q *Runner) Drop(ctx context.Context, run job.Run) error {
 	return err
 }
 
+// Consuming a rerun advances the revision while a revoke may be in flight.
+// Only the same immutable, finished attempt can own that credential.
+func (h history) completedAttempt(run job.Run) (*record, error) {
+	t, _, ok := Attempt(run)
+	r := h.find(run.Name)
+	if !ok || r == nil || r.ID != run.ID || r.ticket() != t || r.state() != queue.Finished {
+		return nil, errStale
+	}
+	return r, nil
+}
+
 // Cleanup records a successful release before unlinking. On restart a missing
 // credential is safe only after this marker has reached disk.
 func (q *Runner) Cleanup(ctx context.Context, run job.Run, deadline time.Time) error {
@@ -61,7 +72,7 @@ func (q *Runner) Cleanup(ctx context.Context, run job.Run, deadline time.Time) e
 		if err != nil {
 			return err
 		}
-		r, err := h.observed(run, queue.Finished)
+		r, err := h.completedAttempt(run)
 		if err != nil {
 			return err
 		}
@@ -86,7 +97,7 @@ func (q *Runner) Cleanup(ctx context.Context, run job.Run, deadline time.Time) e
 		if err != nil {
 			return err
 		}
-		r, err := h.observed(run, queue.Finished)
+		r, err := h.completedAttempt(run)
 		if err != nil {
 			return err
 		}
