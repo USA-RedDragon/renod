@@ -36,6 +36,7 @@ import (
 )
 
 const (
+	offlineAPI      = "http://127.0.0.1:1"
 	jobsTemplateEnv = "JOBS_TEMPLATE"
 	fixtureRepo     = "example-org/app"
 	jobsPath        = "/apis/batch/v1/namespaces/renovate/jobs"
@@ -54,7 +55,7 @@ func fileFixture(t *testing.T, name, data string) string {
 func command(t *testing.T, kubernetesURL string, values map[string]string, args ...string) *cobra.Command {
 	t.Helper()
 	env := map[string]string{
-		"GITHUB_ENDPOINT":       "http://127.0.0.1:1",
+		"GITHUB_ENDPOINT":       offlineAPI,
 		"GITHUB_APP_ID":         "1",
 		"GITHUB_PRIVATE_KEY":    "fixture-unused-key",
 		"GITHUB_WEBHOOK_SECRET": "fixture-secret",
@@ -319,7 +320,7 @@ func TestRunQueuesManualJob(t *testing.T) {
 	t.Parallel()
 	created := make(chan *batchv1.Job, 1)
 	kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if providerSecret(t, w, r, "http://127.0.0.1:1") {
+		if providerSecret(t, w, r, offlineAPI) {
 			return
 		}
 		if r.URL.Path == jobsPath {
@@ -374,7 +375,7 @@ func TestRunQueuesManualJob(t *testing.T) {
 				}
 			}
 		}
-		if env["RENOVATE_PLATFORM"] != "github" || env["RENOVATE_ENDPOINT"] != "http://127.0.0.1:1" || job.Spec.ActiveDeadlineSeconds == nil || *job.Spec.ActiveDeadlineSeconds != 3600 {
+		if env["RENOVATE_PLATFORM"] != "github" || env["RENOVATE_ENDPOINT"] != offlineAPI || job.Spec.ActiveDeadlineSeconds == nil || *job.Spec.ActiveDeadlineSeconds != 3600 {
 			t.Error("manual Job lost platform, endpoint or deadline")
 		}
 		if !found {

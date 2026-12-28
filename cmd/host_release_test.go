@@ -3,16 +3,17 @@
 package cmd_test
 
 import (
-	"github.com/USA-RedDragon/renovate-server/cmd"
-	"github.com/USA-RedDragon/renovate-server/internal/config"
-	"github.com/USA-RedDragon/renovate-server/internal/metrics"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/github"
-	"github.com/prometheus/client_golang/prometheus"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+
+	"github.com/USA-RedDragon/renovate-server/cmd"
+	"github.com/USA-RedDragon/renovate-server/internal/config"
+	"github.com/USA-RedDragon/renovate-server/internal/metrics"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs/github"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 func TestHostDiscardRestart(t *testing.T) {
