@@ -10,7 +10,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs/gitlab"
@@ -216,6 +219,48 @@ func TestRateLimitCoolsDownAcrossOperations(t *testing.T) {
 	_, err = client.Acquire(t.Context(), repository)
 	if !errors.As(err, &unavailable) || len(calls) != 1 {
 		t.Fatalf("Acquire() error = %v after %d requests; want cooldown without a second HTTP request", err, len(calls))
+	}
+}
+
+func TestRateLimitCooldownExpiresAtBound(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, retry, reset string
+		want               time.Duration
+	}{
+		{"huge Retry-After seconds", "9223372036854775807", "", 5 * time.Minute},
+		{"far Retry-After date", "Fri, 01 Jan 2100 00:00:00 GMT", "", 5 * time.Minute},
+		{"far RateLimit-Reset", "", "4102444800", 5 * time.Minute},
+		{"invalid hints", "invalid", "invalid", 30 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var calls atomic.Int32
+			client := apiClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Connection", "close")
+				if calls.Add(1) == 1 {
+					w.Header().Set("Retry-After", tc.retry)
+					w.Header().Set("RateLimit-Reset", tc.reset)
+					w.WriteHeader(http.StatusTooManyRequests)
+					return
+				}
+				_, _ = fmt.Fprint(w, listPageOne)
+			})
+			synctest.Test(t, func(t *testing.T) {
+				var unavailable vcs.UnavailableError
+				if _, err := client.Repositories(t.Context()); !errors.As(err, &unavailable) {
+					t.Fatalf("first request error = %v; want upstream throttle", err)
+				}
+				time.Sleep(tc.want - time.Nanosecond)
+				if _, err := client.Repositories(t.Context()); !errors.As(err, &unavailable) || calls.Load() != 1 {
+					t.Fatalf("before expiry: error = %v, HTTP calls = %d; want local cooldown", err, calls.Load())
+				}
+				time.Sleep(time.Nanosecond)
+				if repos, err := client.Repositories(t.Context()); err != nil || len(repos) != 2 || calls.Load() != 2 {
+					t.Fatalf("at %v: repositories = %v, error = %v, HTTP calls = %d; want resumed discovery", tc.want, repos, err, calls.Load())
+				}
+			})
+		})
 	}
 }
 

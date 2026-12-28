@@ -29,7 +29,7 @@ const (
 	maxRequests        = 8
 	maxResponseSize    = 8 << 20
 	defaultCooldown    = 30 * time.Second
-	maxCooldown        = 24 * time.Hour
+	maxCooldown        = 5 * time.Minute
 	errRateLimited     = vcs.UnavailableError("GitLab API is rate limited")
 	errInvalidResponse = vcs.UpstreamError("invalid GitLab API response")
 
