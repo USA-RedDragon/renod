@@ -22,8 +22,8 @@ dockers:
       - "--label=org.opencontainers.image.revision={{.FullCommit}}"
       - "--label=org.opencontainers.image.version={{.Version}}"
       - --label=org.opencontainers.image.licenses=MIT
-      - --label=org.opencontainers.image.url=https://github.com/USA-RedDragon/renovate-server
-      - --label=org.opencontainers.image.source=https://github.com/USA-RedDragon/renovate-server
+      - --label=org.opencontainers.image.url=https://github.com/USA-RedDragon/renod
+      - --label=org.opencontainers.image.source=https://github.com/USA-RedDragon/renod
       - "--platform=linux/amd64"
   - image_templates:
       - "ghcr.io/usa-reddragon/renod:{{ .Tag }}-arm64"
@@ -40,8 +40,8 @@ dockers:
       - "--label=org.opencontainers.image.revision={{.FullCommit}}"
       - "--label=org.opencontainers.image.version={{.Version}}"
       - --label=org.opencontainers.image.licenses=MIT
-      - --label=org.opencontainers.image.url=https://github.com/USA-RedDragon/renovate-server
-      - --label=org.opencontainers.image.source=https://github.com/USA-RedDragon/renovate-server
+      - --label=org.opencontainers.image.url=https://github.com/USA-RedDragon/renod
+      - --label=org.opencontainers.image.source=https://github.com/USA-RedDragon/renod
       - "--platform=linux/arm64"
 
 docker_manifests:

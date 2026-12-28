@@ -1,6 +1,6 @@
 # renod
 
-[![coverage](https://raw.githubusercontent.com/USA-RedDragon/renovate-server/main/.github/badges/coverage.svg)](https://github.com/USA-RedDragon/renovate-server/actions)
+[![coverage](https://raw.githubusercontent.com/USA-RedDragon/renod/main/.github/badges/coverage.svg)](https://github.com/USA-RedDragon/renod/actions)
 
 Runs the [Renovate](https://github.com/renovatebot/renovate) CLI for GitHub Apps (default), Gitea, Forgejo or GitLab on a timer, by webhook or on demand. Kubernetes Jobs are the default. On one Linux host, use the [Docker runner](#docker-runner) for container workers. For development and demos with trusted repositories, use the [local runner](#local-runner).
 
