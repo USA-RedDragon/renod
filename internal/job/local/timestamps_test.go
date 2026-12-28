@@ -14,7 +14,10 @@ import (
 func TestProcessTimestamps(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	f := newFixture(t, runnertest.Options{Deadline: time.Minute, Concurrency: 1})
+	f, ok := newFixture(t, runnertest.Options{Deadline: time.Minute, Concurrency: 1}).(*fixture)
+	if !ok {
+		t.Fatal("expected local fixture")
+	}
 	r := f.Open(nil)
 	if _, err := r.Enqueue(ctx, "example-org/app", queue.TriggerManual, nil); err != nil {
 		t.Fatal(err)
@@ -30,7 +33,7 @@ func TestProcessTimestamps(t *testing.T) {
 	}
 	reader := f.Open(nil)
 	var started time.Time
-	f.(*fixture).until(func() bool {
+	f.until(func() bool {
 		live, err := reader.List(ctx)
 		if err != nil || len(live) != 1 || !live[0].FinishedAt.IsZero() {
 			t.Fatalf("invalid live run: %v", err)

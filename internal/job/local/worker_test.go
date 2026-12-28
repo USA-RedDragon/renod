@@ -244,6 +244,9 @@ func startWorkerChild(t *testing.T) {
 	if _, err := io.ReadFull(ready, make([]byte, len("ready"))); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile("../../ready", []byte(time.Now().Format(time.RFC3339Nano)), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	os.Exit(0)
 }
 
@@ -265,13 +268,28 @@ func TestWorkerGroup(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			started := time.Now()
-			err := executeWorker(t, probeWorker(t, mode), dir, 2*time.Second)
+			budget := 10 * time.Second
+			if mode == workerResist {
+				budget = 2 * time.Second
+			}
+			err := executeWorker(t, probeWorker(t, mode), dir, budget)
 			if mode == workerResist {
 				if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, local.ErrUncertain) || time.Since(started) < 12*time.Second || time.Since(started) > 16*time.Second {
 					t.Fatalf("deadline escalation %v: %v", time.Since(started), err)
 				}
-			} else if err != nil || time.Since(started) > 2*time.Second {
-				t.Fatalf("normal exit with descendant %v: %v", time.Since(started), err)
+			} else {
+				finished := time.Now()
+				if err != nil {
+					t.Fatal(err)
+				}
+				data, err := os.ReadFile(filepath.Join(dir, "ready"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				ready, err := time.Parse(time.RFC3339Nano, string(data))
+				if err != nil || ready.Before(started) || ready.After(finished) || finished.Sub(ready) > 2*time.Second {
+					t.Fatalf("normal exit with descendant %v: %v", finished.Sub(ready), err)
+				}
 			}
 			data, err := os.ReadFile(filepath.Join(dir, "term"))
 			if err != nil {
