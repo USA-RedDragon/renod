@@ -176,7 +176,7 @@ func (c *Client) do(ctx context.Context, req *http.Request, out any) (http.Heade
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, vcs.UpstreamError("GitLab API request failed")
+		return nil, vcs.UpstreamError("GitLab API request failed (check gitlab.endpoint and connectivity)")
 	}
 	defer resp.Body.Close()
 	if limited {

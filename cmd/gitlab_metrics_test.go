@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -62,8 +63,11 @@ func TestGitLabRequestMetrics(t *testing.T) {
 			m := metrics.New(prometheus.NewRegistry())
 			list, err := cmd.GitLabListerForTest(t.Context(), cfg, m)
 			if tc.status == 0 {
-				if err == nil || testutil.ToFloat64(m.VCSAPIRequests.WithLabelValues(gitlab.Name, tc.label)) != 1 {
-					t.Fatalf("transport outcome not observed: %v", err)
+				if err == nil || !strings.Contains(err.Error(), "gitlab.endpoint") || strings.Contains(err.Error(), s.URL) || strings.Contains(err.Error(), gitLabWorkerToken) {
+					t.Fatalf("transport error must identify the setting without exposing its value: %v", err)
+				}
+				if testutil.ToFloat64(m.VCSAPIRequests.WithLabelValues(gitlab.Name, tc.label)) != 1 {
+					t.Error("transport outcome not observed")
 				}
 				return
 			}
