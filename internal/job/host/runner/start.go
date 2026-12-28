@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/job"
@@ -26,6 +27,8 @@ type Runner struct {
 	cleanup vcs.CredentialCleanup
 	launch  Launch
 	timers  chan time.Time
+	warnMu  sync.Mutex
+	damaged map[string]bool
 }
 
 func New(store *host.Store, spec Spec, cleanup vcs.CredentialCleanup, launch Launch) *Runner {

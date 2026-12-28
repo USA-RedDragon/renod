@@ -143,8 +143,12 @@ func (r *record) valid(key string) bool {
 	return !r.Settled || r.Released && r.Consumed
 }
 
+func validKey(key string) bool {
+	return len(key) == 64 && strings.Trim(key, "0123456789abcdef") == ""
+}
+
 func read(root *os.Root, key string) (history, error) {
-	if len(key) != 64 || strings.Trim(key, "0123456789abcdef") != "" {
+	if !validKey(key) {
 		return nil, errCorrupt
 	}
 	file := "repos/" + key + ".json"

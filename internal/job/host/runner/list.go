@@ -73,10 +73,11 @@ func (r *record) recoverRunning(root *os.Root, boot string) (bool, error) {
 }
 
 type snapshot struct {
-	boot   string
-	runs   []job.Run
-	unused []vcs.Credential
-	next   time.Time
+	boot    string
+	runs    []job.Run
+	unused  []vcs.Credential
+	next    time.Time
+	damaged map[string]bool
 }
 
 func (s *snapshot) wakeAt(at time.Time) {
@@ -111,10 +112,16 @@ func (s *snapshot) refresh(root *os.Root, r *record) (bool, error) {
 	return false, errCorrupt
 }
 
-func (s *snapshot) load(root *os.Root, key string) error {
-	h, err := read(root, key)
-	if err != nil {
-		return err
+func (s *snapshot) load(root *os.Root, key string, h history) error {
+	if h == nil {
+		// A repository can have at most one active run. Trust only the file key.
+		if s.damaged == nil {
+			s.damaged = make(map[string]bool)
+		}
+		s.damaged[key] = true
+		s.runs = append(s.runs, job.Run{Entry: queue.Entry{Key: key, State: queue.Running}})
+		s.wakeAt(time.Now().Add(15 * time.Second))
+		return nil
 	}
 	kept := h[:0]
 	dirty := false
@@ -144,7 +151,8 @@ func (s *snapshot) load(root *os.Root, key string) error {
 	return nil
 }
 
-func scan(ctx context.Context, root *os.Root, visit func(string) error) error {
+// scan passes nil history for a damaged record, never for an empty repository.
+func scan(ctx context.Context, root *os.Root, visit func(string, history) error) error {
 	files, err := fs.ReadDir(root.FS(), "repos")
 	if err != nil {
 		return err
@@ -160,10 +168,14 @@ func scan(ctx context.Context, root *os.Root, visit func(string) error) error {
 			continue
 		}
 		key, ok := strings.CutSuffix(file.Name(), ".json")
-		if !ok || !file.Type().IsRegular() {
+		if !ok || !file.Type().IsRegular() || !validKey(key) {
 			return errCorrupt
 		}
-		if err := visit(key); err != nil {
+		h, err := read(root, key)
+		if err != nil || len(h) == 0 {
+			h = nil
+		}
+		if err := visit(key, h); err != nil {
 			return err
 		}
 	}
@@ -172,30 +184,47 @@ func scan(ctx context.Context, root *os.Root, visit func(string) error) error {
 
 func (r *record) capacity(ctx context.Context, root *os.Root) error {
 	slots := r.Spec.Concurrency
-	return scan(ctx, root, func(key string) error {
-		h, err := read(root, key)
-		if err != nil {
-			return err
+	target := hash(r.Repository)
+	return scan(ctx, root, func(key string, h history) error {
+		blocked := false
+		if h == nil {
+			slots--
+			blocked = key == target
 		}
 		for _, active := range h {
 			if active.state() == queue.Running {
 				slots--
 			}
-			if slots <= 0 || key == hash(r.Repository) && (active.state() == queue.Running || active.describe().PendingRerun) {
-				return errors.New("dispatch plan no longer has capacity")
+			if key == target && (active.state() == queue.Running || active.describe().PendingRerun) {
+				blocked = true
 			}
+		}
+		if slots <= 0 || blocked {
+			return errors.New("dispatch plan no longer has capacity")
 		}
 		return nil
 	})
+}
+
+func (q *Runner) warnDamaged(damaged map[string]bool) {
+	q.warnMu.Lock()
+	defer q.warnMu.Unlock()
+	for key := range damaged {
+		if !q.damaged[key] {
+			slog.Warn("Unreadable host run history; reserving one slot until repaired", "key", key)
+		}
+	}
+	q.damaged = damaged
 }
 
 // List is a leader operation. Fence unclaimed launches before computing capacity.
 func (q *Runner) List(ctx context.Context) ([]job.Run, error) {
 	s := snapshot{boot: q.boot}
 	err := q.store.WithLock(ctx, func(root *os.Root) error {
-		if err := scan(ctx, root, func(key string) error { return s.load(root, key) }); err != nil {
+		if err := scan(ctx, root, func(key string, h history) error { return s.load(root, key, h) }); err != nil {
 			return err
 		}
+		q.warnDamaged(s.damaged)
 		var plan string
 		for i, run := range s.runs {
 			if run.State != queue.Waiting {

@@ -7,13 +7,18 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/USA-RedDragon/renovate-server/internal/filter"
 	"github.com/USA-RedDragon/renovate-server/internal/job"
 	"github.com/USA-RedDragon/renovate-server/internal/job/host/runner"
+	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renovate-server/internal/sweep"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 func damage(t *testing.T, dir, key, old, replacement string) {
@@ -60,10 +65,105 @@ func TestDamagedWaitingRecord(t *testing.T) {
 			if _, started, err := r.Start(ctx, run, vcs.Credential{Value: "waiting-grant"}); err == nil || started || i.discarded != 1 {
 				t.Error("did not reject damaged waiter and discard its credential")
 			}
-			if runs, err := r.List(ctx); err == nil || len(runs) != 0 {
-				t.Error("listed damaged waiter")
+			want := job.Run{Entry: queue.Entry{Key: run.Key, State: queue.Running}}
+			if runs, err := r.List(ctx); err != nil || len(runs) != 1 || runs[0] != want {
+				t.Errorf("expected only a reserved slot for damaged waiter: %v", err)
 			}
 		})
+	}
+}
+
+func TestUnreadableHistoryReservesSlot(t *testing.T) {
+	t.Parallel()
+	dir := stateDir(t)
+	r := runner.New(open(t, dir), runner.Spec{Platform: vcs.Platform{Deadline: time.Hour}}, nil, nil)
+	run := waiting(t, r)
+	path := filepath.Join(dir, "repos", run.Key+".json")
+	want := job.Run{Entry: queue.Entry{Key: run.Key, State: queue.Running}}
+	for range 2 {
+		if err := os.Chmod(path, 0); err != nil {
+			t.Fatal(err)
+		}
+		var scans sync.WaitGroup
+		for range 3 {
+			scans.Go(func() {
+				if runs, err := r.List(t.Context()); err != nil || len(runs) != 1 || runs[0] != want {
+					t.Errorf("unreadable record did not reserve a slot: %v", err)
+				}
+			})
+		}
+		scans.Wait()
+		if err := os.Chmod(path, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if runs, err := r.List(t.Context()); err != nil || len(runs) != 1 || runs[0].ID != run.ID || runs[0].State != queue.Waiting {
+			t.Fatalf("did not recover original waiter: %v", err)
+		}
+	}
+}
+
+type repositories []vcs.Repository
+
+func (repos repositories) Repositories(context.Context) ([]vcs.Repository, error) { return repos, nil }
+
+func TestDamagedHistoryIsolatedUntilRepair(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dir := stateDir(t)
+	store := open(t, dir)
+	i := new(issuer)
+	spec := runner.Spec{Platform: vcs.Platform{Deadline: time.Hour}, Concurrency: 2}
+	r := runner.New(store, spec, i, func(ctx context.Context, ticket runner.Ticket, _ *os.File) error {
+		if _, err := ticket.Claim(ctx, store); err != nil {
+			return err
+		}
+		return ticket.Finish(ctx, store, false)
+	})
+	first, started, err := r.Start(ctx, waiting(t, r), vcs.Credential{Value: "held"})
+	if err != nil || !started || first.State != queue.Finished {
+		t.Fatalf("first start: %v", err)
+	}
+	damage(t, dir, first.Key, `"Checksum"`, `"Broken"`)
+	if err := r.Cleanup(ctx, first, time.Now().Add(time.Minute)); err == nil || i.released != 0 {
+		t.Fatal("accepted stale cleanup for damaged history")
+	}
+	const healthy = "example-org/healthy"
+	repos := repositories{{FullName: repo}, {FullName: healthy}}
+	s := sweep.New(repos, filter.New([]string{"example-org/*"}, true), func(ctx context.Context, name string) error {
+		_, err := r.Enqueue(ctx, name, queue.TriggerSchedule, nil)
+		return err
+	}, metrics.New(prometheus.NewRegistry()))
+	if err := s.Sweep(ctx); err == nil {
+		t.Fatal("sweep accepted damaged history")
+	}
+	runs, err := r.List(ctx)
+	if err != nil || len(runs) != 2 {
+		t.Fatalf("list after sweep: %v", err)
+	}
+	for _, run := range runs {
+		if run.Repository != healthy {
+			continue
+		}
+		next, ok, err := r.Start(ctx, run, vcs.Credential{Value: "healthy"})
+		if err != nil || !ok {
+			t.Fatalf("start in remaining slot: %v", err)
+		}
+		if err := r.Cleanup(ctx, next, time.Now().Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := r.Settle(ctx, next, false); err != nil || !ok {
+			t.Fatalf("settle healthy run: %v", err)
+		}
+	}
+	if runs, err := r.List(ctx); err != nil || len(runs) != 1 || runs[0].Key != first.Key || runs[0].State != queue.Running || i.released != 1 || i.discarded != 0 {
+		t.Fatalf("expected only damaged history after retirement: %v", err)
+	}
+	damage(t, dir, first.Key, `"Broken"`, `"Checksum"`)
+	if runs, err := r.List(ctx); err != nil || len(runs) != 1 || runs[0] != first {
+		t.Fatalf("repaired history did not recover original completion: %v", err)
+	}
+	if err := r.Cleanup(ctx, first, time.Now().Add(time.Minute)); err != nil || i.released != 2 {
+		t.Fatalf("cleanup after repair: %v", err)
 	}
 }
 
@@ -129,7 +229,12 @@ func TestDamagedRunningRecordBlocksClaim(t *testing.T) {
 	if attempts != 2 {
 		t.Fatalf("expected both claims to reach the capacity check, got %d", attempts)
 	}
-	if runs, err := r.List(ctx); err == nil || len(runs) != 0 {
-		t.Error("listed damaged running record")
+	runs, err = r.List(ctx)
+	if err != nil || len(runs) != 2 {
+		t.Fatalf("list after damage: %v", err)
+	}
+	plan := queue.NewPlan([]queue.Entry{runs[0].Entry, runs[1].Entry}, 1)
+	if _, ok := plan.Next(); ok || plan.Running() != 1 || plan.Waiting() != 1 {
+		t.Error("damaged record did not reserve the only slot")
 	}
 }
