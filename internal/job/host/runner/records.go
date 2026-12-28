@@ -56,14 +56,23 @@ type reference struct {
 
 type history []*record
 
+type storedRecord struct {
+	Record   json.RawMessage
+	Checksum string
+}
+
+func checksum(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
 var (
 	errStale   = errors.New("stale run observation")
 	errCorrupt = errors.New("invalid host run record")
 )
 
 func hash(repository string) string {
-	sum := sha256.Sum256([]byte(strings.ToLower(repository)))
-	return hex.EncodeToString(sum[:])
+	return checksum([]byte(strings.ToLower(repository)))
 }
 
 func (r *record) ticket() Ticket { return Ticket{hash(r.Repository) + "." + r.ID, r.Attempt} }
@@ -146,15 +155,18 @@ func read(root *os.Root, key string) (history, error) {
 	if err != nil {
 		return nil, err
 	}
-	var h history
-	if json.Unmarshal(data, &h) != nil || len(h) == 0 {
+	var stored []storedRecord
+	if json.Unmarshal(data, &stored) != nil || len(stored) == 0 {
 		return nil, fmt.Errorf("%w: %s", errCorrupt, file)
 	}
+	h := make(history, len(stored))
 	seen := map[string]bool{}
-	for _, r := range h {
-		if r == nil || !r.valid(key) || seen[r.ID] {
+	for i, item := range stored {
+		r := new(record)
+		if item.Checksum != checksum(item.Record) || json.Unmarshal(item.Record, r) != nil || !r.valid(key) || seen[r.ID] {
 			return nil, fmt.Errorf("%w: %s", errCorrupt, file)
 		}
+		h[i] = r
 		seen[r.ID] = true
 	}
 	return h, nil
@@ -165,7 +177,15 @@ func (h history) save(root *os.Root, key string) error {
 	if len(h) == 0 {
 		return host.Remove(root, file)
 	}
-	data, err := json.Marshal(h)
+	stored := make([]storedRecord, len(h))
+	for i, r := range h {
+		data, err := json.Marshal(r)
+		if err != nil {
+			return err
+		}
+		stored[i] = storedRecord{Record: data, Checksum: checksum(data)}
+	}
+	data, err := json.Marshal(stored)
 	if err != nil {
 		return err
 	}

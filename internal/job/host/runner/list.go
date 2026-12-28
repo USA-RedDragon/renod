@@ -207,7 +207,10 @@ func (q *Runner) List(ctx context.Context) ([]job.Run, error) {
 					return err
 				}
 			}
-			ref := run.Reference.(reference)
+			ref, ok := run.Reference.(reference)
+			if !ok {
+				return errCorrupt
+			}
 			ref.Plan = plan
 			s.runs[i].Reference = ref
 		}

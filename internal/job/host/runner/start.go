@@ -57,15 +57,20 @@ const planFile = "dispatch-plan"
 func (q *Runner) stage(root *os.Root, h history, run job.Run, credential vcs.Credential) (Ticket, *os.File, error) {
 	r := h.find(run.Name)
 	ref, ok := run.Reference.(reference)
-	if !ok || r == nil || r.ID != run.ID || r.state() != queue.Waiting || r.Attempt != "" || ref.Ticket != r.ticket() {
+	if !ok || r == nil || r.state() != queue.Waiting || r.Attempt != "" {
 		return Ticket{}, nil, errStale
 	}
 	plan, err := host.Read(root, planFile)
 	if err != nil || ref.Plan == "" || string(plan) != ref.Plan {
 		return Ticket{}, nil, errors.Join(errStale, err)
 	}
-	promoted := ref.Revision+1 == r.Revision && run.Trigger == queue.TriggerSchedule && r.Trigger != run.Trigger
-	if ref.Revision != r.Revision && !promoted {
+	ref.Plan = ""
+	if ref.Revision+1 == r.Revision && run.Trigger == queue.TriggerSchedule && r.Trigger != run.Trigger {
+		ref.Revision++
+		run.Trigger = r.Trigger
+	}
+	run.Reference = ref
+	if run != r.describe() {
 		return Ticket{}, nil, errStale
 	}
 	r.Spec.Concurrency = max(1, q.spec.Concurrency)
