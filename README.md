@@ -175,6 +175,8 @@ A replacement server adopts active containers. The helper enforces the deadline 
 
 `/readyz` checks the queue and the engine's API version, ping and identity. The runner checks the image and network at dispatch, not during readiness probes. If readiness passes but jobs fail to start, verify the exact image reference and `docker network inspect renovate-egress` on the configured engine.
 
+Both host runners reserve one slot for a damaged repository history until it can be read again. Do not delete the file to free capacity: its worker may still be running. If the engine is reachable but a particular container cannot be identified or inspected, the leader keeps its slot and credential and retries automatically. Other repositories can still use the remaining slots. A failed engine identity or connectivity check blocks dispatch across the installation.
+
 ## Endpoints
 
 | Path | Use |
