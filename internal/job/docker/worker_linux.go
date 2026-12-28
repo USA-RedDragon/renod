@@ -104,11 +104,12 @@ func runWorker(path, scratch string, grace time.Duration) error {
 	// A detached descendant may keep the log pipe open until the PID namespace exits.
 	deadlineErr := reader.SetReadDeadline(time.Now().Add(time.Second))
 	releaseErr, logErr := proc.Release(), <-logged
-	if exit, ok := result.(workerExitStatus); g.RetryOnRateLimit && ok && int(exit) == worker.RateLimitExitCode {
+	var exit workerExitStatusError
+	if g.RetryOnRateLimit && errors.As(result, &exit) && int(exit) == worker.RateLimitExitCode {
 		if cleanupErr := errors.Join(ctx.Err(), groupErr, deadlineErr, closeErr, reader.Close(), releaseErr, logErr); cleanupErr != nil {
 			return cleanupErr
 		}
-		return workerRateLimited{}
+		return workerRateLimitedError{}
 	}
 	return errors.Join(result, releaseErr, logErr)
 }
@@ -128,9 +129,9 @@ func cleanWorkerGroup(pid int) error {
 	}
 }
 
-type workerExitStatus int
+type workerExitStatusError int
 
-func (exit workerExitStatus) Error() string { return fmt.Sprintf("worker exit status %d", exit) }
+func (exit workerExitStatusError) Error() string { return fmt.Sprintf("worker exit status %d", exit) }
 
 // PID 1 is the sole waiter: using Process.Wait concurrently could lose the main status.
 func reapWorker(leader int) (bool, error) {
@@ -151,7 +152,7 @@ func reapWorker(leader int) (bool, error) {
 				return true, fmt.Errorf("worker killed by %s", status.Signal())
 			}
 			if status.ExitStatus() != 0 {
-				return true, workerExitStatus(status.ExitStatus())
+				return true, workerExitStatusError(status.ExitStatus())
 			}
 			return true, nil
 		}

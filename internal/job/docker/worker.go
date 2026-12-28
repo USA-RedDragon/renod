@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"errors"
 	"time"
 
 	"github.com/USA-RedDragon/renod/internal/job/worker"
@@ -17,13 +18,14 @@ type workerGrant struct {
 	RetryOnRateLimit bool `json:",omitempty"`
 }
 
-type workerRateLimited struct{}
+type workerRateLimitedError struct{}
 
-func (workerRateLimited) Error() string { return "worker rate limited" }
+func (workerRateLimitedError) Error() string { return "worker rate limited" }
 
 // WorkerExitCode exposes only a confirmed result of the private container worker.
 func WorkerExitCode(err error) int {
-	if _, ok := err.(workerRateLimited); ok {
+	var rateLimited workerRateLimitedError
+	if errors.As(err, &rateLimited) {
 		return worker.RateLimitExitCode
 	}
 	return 1

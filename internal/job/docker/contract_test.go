@@ -100,6 +100,8 @@ func (f *fixture) HoldStart(entered chan<- struct{}, resume <-chan struct{}) {
 	f.hold = func() { close(entered); <-resume }
 }
 
+const exitedStatus = "exited"
+
 const (
 	runLabel    = "renod.run"
 	startAction = "start"
@@ -111,7 +113,7 @@ func (f *fixture) Finish(id string, result runnertest.Result) {
 	defer f.mu.Unlock()
 	for _, c := range f.created {
 		if c != nil && c.Config.Labels[runLabel] == id && c.State.Running {
-			c.State = docker.ContainerState{Status: "exited", ExitCode: int(result), StartedAt: c.State.StartedAt, FinishedAt: time.Now()}
+			c.State = docker.ContainerState{Status: exitedStatus, ExitCode: int(result), StartedAt: c.State.StartedAt, FinishedAt: time.Now()}
 			f.exits = append(f.exits, id)
 			return
 		}
@@ -243,7 +245,7 @@ func (f *fixture) container(w http.ResponseWriter, r *http.Request, path string)
 			}
 		case "stop", killAction:
 			if action == killAction || !f.ignoreStop {
-				c.State = docker.ContainerState{Status: "exited", ExitCode: 137, FinishedAt: time.Now()}
+				c.State = docker.ContainerState{Status: exitedStatus, ExitCode: 137, FinishedAt: time.Now()}
 			}
 		case "":
 			if r.Method != http.MethodDelete || c.State.Running || f.failDelete {

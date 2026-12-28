@@ -121,7 +121,7 @@ func TestRateLimitRequiresConfirmedExit(t *testing.T) {
 			i, active := f.start()
 			f.mu.Lock()
 			state := &f.created[0].State
-			*state = docker.ContainerState{Status: "exited", ExitCode: worker.RateLimitExitCode, StartedAt: active.StartedAt, FinishedAt: time.Now()}
+			*state = docker.ContainerState{Status: exitedStatus, ExitCode: worker.RateLimitExitCode, StartedAt: active.StartedAt, FinishedAt: time.Now()}
 			tc.modify(state)
 			f.mu.Unlock()
 			f.reconcile(i)
