@@ -30,6 +30,11 @@ func KubernetesCursorClient(config *rest.Config, m *metrics.Metrics) (coordinati
 	return clients.cursor, err
 }
 
+func OpenHostQueue(ctx context.Context, cfg *config.Config, gh *github.Client, m *metrics.Metrics) error {
+	_, err := newHostQueue(ctx, cfg, gh, m)
+	return err
+}
+
 func RunTerm(ctx context.Context, q *job.Controller, gh *github.Client, scheduled func(context.Context)) {
 	runTerm(ctx, q, gh, scheduled)
 }

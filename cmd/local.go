@@ -76,6 +76,9 @@ func newHostQueue(ctx context.Context, cfg *config.Config, tokens *github.Client
 	if err := bindInstallation(ctx, store, cfg.GitHub); err != nil {
 		return nil, err
 	}
+	if tokens != nil {
+		tokens.SetReleaseStore(store)
+	}
 	platform := github.Platform(cfg.GitHub.Endpoint)
 	if jobs.Deadline != nil {
 		platform.Deadline = *jobs.Deadline
