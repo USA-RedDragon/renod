@@ -1,0 +1,10 @@
+provider: github
+repositories:
+  - example-org/app
+forks: false
+schedule:
+  enabled: false
+jobs:
+  template: /etc/renod/job.yaml
+kubernetes:
+  namespace: renod-jobs

@@ -1,0 +1,111 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: renod
+  namespace: renod
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: renod
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: renod
+    spec:
+      serviceAccountName: renod
+      terminationGracePeriodSeconds: 45
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: renod
+          # docgen:region server-image
+          image: registry.example.com/example-org/renod:replace-me
+          # docgen:end
+          args: [--config, /etc/renod/config.yaml]
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            - name: GITHUB_APP_ID
+              valueFrom:
+                secretKeyRef:
+                  name: renod-github
+                  key: app-id
+            - name: GITHUB_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: renod-github
+                  key: private-key
+            - name: GITHUB_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: renod-github
+                  key: webhook-secret
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 1
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/renod
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: renod-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: renod
+  namespace: renod
+spec:
+  selector:
+    app.kubernetes.io/name: renod
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: renod
+  namespace: renod
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: renod
