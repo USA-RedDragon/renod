@@ -129,6 +129,41 @@ func TestDurableRetryBudgetAndEligibility(t *testing.T) {
 	})
 }
 
+func TestRetrySettlementReplaysAroundPendingCleanup(t *testing.T) {
+	t.Parallel()
+	dir := stateDir(t)
+	synctest.Test(t, func(t *testing.T) {
+		f := newRetryFixture(t, dir)
+		old := f.complete(t, waiting(t, f.runner))
+		at, _ := old.NextRetry()
+		f.enqueue(t, queue.TriggerRetry, &old, queue.Queued)
+		first := f.waiter(t, at, 1)
+		f.reopen(t, dir)
+		f.enqueue(t, queue.TriggerRetry, &old, queue.AlreadyQueued)
+		if counted, err := f.runner.Settle(t.Context(), old, true); !counted || err != nil {
+			t.Fatalf("record pending cleanup after publication: %v, %v", counted, err)
+		}
+		f.reopen(t, dir)
+		pending, ok, err := f.runner.Finished(t.Context(), old.Name)
+		if !ok || err != nil || !pending.CleanupPending {
+			t.Fatalf("pending cleanup did not survive restart: %v", err)
+		}
+		f.enqueue(t, queue.TriggerRetry, &pending, queue.AlreadyQueued)
+		if f.waiter(t, at, 1).ID != first.ID {
+			t.Fatal("retry changed while credential cleanup was pending")
+		}
+		if err := f.runner.Cleanup(t.Context(), pending, time.Now().Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if counted, err := f.runner.Settle(t.Context(), pending, false); counted || err != nil {
+			t.Fatalf("finish pending cleanup without counting old run again: %v, %v", counted, err)
+		}
+		if f.waiter(t, at, 1).ID != first.ID {
+			t.Fatal("retry changed after credential revocation")
+		}
+	})
+}
+
 func TestRetryPromotionResetsEnqueueAgeAndFencesObservation(t *testing.T) {
 	t.Parallel()
 	for _, trigger := range []queue.Trigger{queue.TriggerManual, queue.TriggerWebhook} {

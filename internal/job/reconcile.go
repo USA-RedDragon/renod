@@ -58,7 +58,7 @@ func (q *Controller) settle(ctx context.Context, run Run, pending bool) error {
 	if q.valid(run.Repository) {
 		if run.PendingRerun {
 			trigger = run.Rerun
-		} else if _, retry := run.NextRetry(); retry && !pending {
+		} else if _, retry := run.NextRetry(); retry {
 			trigger = queue.TriggerRetry
 		}
 	}

@@ -44,7 +44,7 @@ func Retries(t *testing.T, factory Factory) {
 	}{
 		{"disabled", false, noRetry},
 		{"restart and promotion", true, retryAndPromote},
-		{"cleanup failure", true, failedCleanupDoesNotRetry},
+		{"cleanup failure", true, retryWithPendingCleanup},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
