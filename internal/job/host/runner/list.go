@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -192,7 +193,25 @@ func (r *record) capacity(ctx context.Context, root *os.Root) error {
 func (q *Runner) List(ctx context.Context) ([]job.Run, error) {
 	s := snapshot{boot: q.boot}
 	err := q.store.WithLock(ctx, func(root *os.Root) error {
-		return scan(ctx, root, func(key string) error { return s.load(root, key) })
+		if err := scan(ctx, root, func(key string) error { return s.load(root, key) }); err != nil {
+			return err
+		}
+		var plan string
+		for i, run := range s.runs {
+			if run.State != queue.Waiting {
+				continue
+			}
+			if plan == "" {
+				plan = rand.Text()
+				if err := host.Write(root, planFile, []byte(plan)); err != nil {
+					return err
+				}
+			}
+			ref := run.Reference.(reference)
+			ref.Plan = plan
+			s.runs[i].Reference = ref
+		}
+		return nil
 	})
 	for _, token := range s.unused {
 		q.cleanup.Discard(ctx, token)

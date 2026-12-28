@@ -52,11 +52,17 @@ func (t Ticket) readToken(root *os.Root) (vcs.Credential, error) {
 	return s.Credential, nil
 }
 
+const planFile = "dispatch-plan"
+
 func (q *Runner) stage(root *os.Root, h history, run job.Run, credential vcs.Credential) (Ticket, *os.File, error) {
 	r := h.find(run.Name)
 	ref, ok := run.Reference.(reference)
 	if !ok || r == nil || r.ID != run.ID || r.state() != queue.Waiting || r.Attempt != "" || ref.Ticket != r.ticket() {
 		return Ticket{}, nil, errStale
+	}
+	plan, err := host.Read(root, planFile)
+	if err != nil || ref.Plan == "" || string(plan) != ref.Plan {
+		return Ticket{}, nil, errors.Join(errStale, err)
 	}
 	promoted := ref.Revision+1 == r.Revision && run.Trigger == queue.TriggerSchedule && r.Trigger != run.Trigger
 	if ref.Revision != r.Revision && !promoted {

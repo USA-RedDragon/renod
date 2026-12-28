@@ -51,6 +51,7 @@ type reference struct {
 	Ticket
 	Revision uint64
 	Deadline time.Time
+	Plan     string
 }
 
 type history []*record
@@ -87,7 +88,7 @@ func (r *record) describe() job.Run {
 		ID: r.ID, Name: ticket.Name, Repository: r.Repository, Rerun: r.Rerun,
 		StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
 		Settled: r.Settled, CleanupPending: r.Consumed && !r.Settled,
-		Failed: r.Failed, Reference: reference{ticket, r.Revision, r.Deadline},
+		Failed: r.Failed, Reference: reference{Ticket: ticket, Revision: r.Revision, Deadline: r.Deadline},
 	}
 }
 
@@ -102,7 +103,9 @@ func (h history) find(name string) *record {
 
 func (h history) observed(run job.Run, state queue.State) (*record, error) {
 	r := h.find(run.Name)
-	if r == nil || r.ID != run.ID || r.state() != state || r.describe().Reference != run.Reference {
+	ref, ok := run.Reference.(reference)
+	ref.Plan = ""
+	if !ok || r == nil || r.ID != run.ID || r.state() != state || r.describe().Reference != ref {
 		return nil, errStale
 	}
 	return r, nil
