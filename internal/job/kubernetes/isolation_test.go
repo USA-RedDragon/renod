@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/job"
 	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
@@ -190,6 +191,38 @@ func TestDamagedRunBlocksSuccessor(t *testing.T) {
 			if e.running(damagedRepo) != 1 || len(e.tokens.minted) != 2 || len(e.tokens.revoked) != 0 {
 				t.Fatal("successor did not start cleanly after damaged run ended")
 			}
+		})
+	}
+}
+
+func TestMalformedJobMetrics(t *testing.T) {
+	t.Parallel()
+	const failedJob, cleanupState = "failed", "cleanup-pending"
+	for _, state := range []string{"complete", failedJob, cleanupState} {
+		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+			e := boundEnv(t)
+			e.reconcile()
+			e.damage(func(j *batchv1.Job) {
+				delete(j.Labels, principalKey)
+				start := metav1.NewTime(time.Now().Add(-time.Minute))
+				j.Status.StartTime = &start
+				condition := batchv1.JobComplete
+				if state == failedJob {
+					condition = batchv1.JobFailed
+				}
+				j.Status.Conditions = []batchv1.JobCondition{{Type: condition, Status: corev1.ConditionTrue, LastTransitionTime: metav1.Now()}}
+				if state == cleanupState {
+					j.Annotations["renovate-server/settled"] = state
+					e.tokens.revokeErr = errors.New("must not release")
+				}
+			})
+			e.reconcile()
+			e.assertMetric(`renovate_server_runs_finished_total{result="success"}`, "0")
+			e.assertMetric(`renovate_server_runs_finished_total{result="failure"}`, "0")
+			e.assertMetric(runSeconds+"_count", "0")
+			e.assertMetric(pendingReleases, "0")
+			e.assertMetric(releaseFailures, "0")
 		})
 	}
 }

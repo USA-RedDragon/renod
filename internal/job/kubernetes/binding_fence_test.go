@@ -92,7 +92,8 @@ func TestDamagedHandover(t *testing.T) {
 func TestRejectedBoundStart(t *testing.T) {
 	t.Parallel()
 	const foreignJob = "different principal"
-	for _, scenario := range []string{foreignJob, "malformed", "already running"} {
+	const activeJob = "already running"
+	for _, scenario := range []string{foreignJob, "malformed", activeJob} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			e := boundFence(t)
@@ -108,7 +109,7 @@ func TestRejectedBoundStart(t *testing.T) {
 				} else {
 					delete(j.Labels, principalKey)
 				}
-				if scenario == "already running" {
+				if scenario == activeJob {
 					*j.Spec.Suspend = false
 				}
 			})
@@ -126,7 +127,7 @@ func TestRejectedBoundStart(t *testing.T) {
 				t.Fatal("start did not advance the cursor")
 			}
 			_, secretErr := e.client.CoreV1().Secrets(namespace).Get(ctx, run.Name, metav1.GetOptions{})
-			if scenario == "already running" {
+			if scenario == activeJob {
 				if !errors.Is(err, job.ErrStartUnknown) || secretErr != nil || len(e.tokens.revoked) != 0 {
 					t.Fatal("removed a possibly live credential")
 				}
