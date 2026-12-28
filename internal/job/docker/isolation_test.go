@@ -71,6 +71,24 @@ func TestRetiredDuringInspect(t *testing.T) {
 	}
 }
 
+func TestUnknownStartState(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newFixture(t, runnertest.Options{Deadline: time.Minute, Concurrency: 1})
+	f.hold = func() { f.mu.Lock(); defer f.mu.Unlock(); f.created[0].State.Status = "unknown" }
+	i := new(runnertest.Recorder)
+	r := f.open(ctx, i)
+	if _, err := r.Enqueue(ctx, "example-org/app", queue.TriggerManual, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := job.New(r, i, 1, metrics.New(prometheus.NewRegistry())).Reconcile(ctx); err == nil {
+		t.Fatal("granted an unconfirmed gate")
+	}
+	if calls := i.Calls(); len(calls.Acquired) != 1 || len(calls.Discarded) != 1 || calls.Discarded[0] != calls.Acquired[0] {
+		t.Fatal("unused credential not discarded")
+	}
+}
+
 func TestInspectOutage(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, runnertest.Options{Deadline: time.Minute, Concurrency: 1})

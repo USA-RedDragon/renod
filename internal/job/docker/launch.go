@@ -169,7 +169,7 @@ func (q *Runner) startGate(ctx context.Context, ticket runner.Ticket, id string,
 	}
 	startErr := q.engine.Start(ctx, id)
 	c, err = q.engine.Inspect(ctx, id)
-	if err != nil || !q.owned(ticket, c) || !hardened(c, want) || !c.State.Running {
+	if err != nil || !q.owned(ticket, c) || !hardened(c, want) || !c.State.Running || c.State.Status != "running" {
 		return errors.Join(errors.New("worker gate not running"), startErr, err)
 	}
 	return nil
