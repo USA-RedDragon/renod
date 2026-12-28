@@ -71,11 +71,13 @@ func TestRetiredDuringInspect(t *testing.T) {
 	}
 }
 
+const unknownStatus = "unknown"
+
 func TestUnknownStartState(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := newFixture(t, runnertest.Options{Deadline: time.Minute, Concurrency: 1})
-	f.hold = func() { f.mu.Lock(); defer f.mu.Unlock(); f.created[0].State.Status = "unknown" }
+	f.hold = func() { f.mu.Lock(); defer f.mu.Unlock(); f.created[0].State.Status = unknownStatus }
 	i := new(runnertest.Recorder)
 	r := f.open(ctx, i)
 	if _, err := r.Enqueue(ctx, "example-org/app", queue.TriggerManual, nil); err != nil {
@@ -95,7 +97,7 @@ func TestInspectOutage(t *testing.T) {
 	i, active := f.start()
 	r := f.open(t.Context(), i)
 	c := f.created[0]
-	c.State.Status = "unknown"
+	c.State.Status = unknownStatus
 	grant := filepath.Join(c.Mounts[0].Source, "grant")
 	if err := os.Remove(grant); err != nil {
 		t.Fatal(err)
