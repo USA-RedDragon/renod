@@ -2,213 +2,36 @@
 
 [![coverage](https://raw.githubusercontent.com/USA-RedDragon/renod/main/.github/badges/coverage.svg)](https://github.com/USA-RedDragon/renod/actions)
 
-Runs the [Renovate](https://github.com/renovatebot/renovate) CLI for GitHub Apps (default), Gitea, Forgejo or GitLab on a timer, by webhook or on demand. Kubernetes Jobs are the default. On one Linux host, use the [Docker runner](#docker-runner) for container workers. For development and demos with trusted repositories, use the [local runner](#local-runner).
+renod runs [Renovate](https://github.com/renovatebot/renovate) one repository at a time per worker. It queues runs from webhooks, scheduled sweeps, and manual requests. It supports GitHub Apps, Gitea, Forgejo, and GitLab. You supply the Renovate config that decides which dependency updates to make.
 
-## How it works
+## Quick start
 
-In Kubernetes each run is a Job made from a manifest you supply. A waiting run is a suspended Job, so the Kubernetes API holds the whole queue. The local and Docker runners use files instead. No runner needs a database.
+1. Pick one test repository and [set up your provider](docs/webhooks.md).
+2. [Deploy on Kubernetes](docs/install.md), or [choose a runner](docs/runners.md) for a single host. Use the local runner only for trusted repositories and tools.
+3. Queue one dry run and read its worker log. Then enable writes and configure the triggers you want.
 
-- A repository has at most one waiting Job and one running Job. A webhook or manual request that arrives during a run queues another run after it.
-- Webhook and manual runs start before scheduled ones. Otherwise the oldest starts first.
-- On GitHub, each Job gets a repository-scoped token that the server revokes when the Job finishes. On Gitea, Forgejo and GitLab, each Job gets a copy of a shared token that is never revoked by the server. In all cases, the server deletes the per-Job Kubernetes Secret or private credential file at cleanup.
+## How runs are queued
 
-The leader watches for changes to managed Jobs, including runs queued by another replica or the `run` command. Each change wakes the queue. The leader reads the current Jobs from Kubernetes before deciding what to start or settle. Failed starts are retried after one minute. A check after five quiet minutes catches missed changes without repeatedly listing Jobs while the queue is idle.
+Kubernetes is the default runner. A waiting run is a suspended Job. The Docker and local runners use a private directory on the server's host instead. No runner needs a database.
 
-## Rolling updates
+Each repository can have at most one waiting run and one running run. A manual request or webhook during an active run can record one follow-up. Manual runs and webhooks take priority over sweeps. Within each priority, older requests go first. Only the leader starts runs, up to the configured concurrency limit.
 
-Run two replicas behind a Service. Use a Deployment with `strategy.type: RollingUpdate`, `maxUnavailable: 0`, `maxSurge: 1` and `terminationGracePeriodSeconds: 45` on the pod. Probe `/healthz` for liveness and `/readyz` for readiness.
+GitHub workers receive repository-scoped App installation tokens. Gitea, Forgejo, and GitLab workers receive copies of a shared bot token. Use a separate account and installation for each group of repositories that can trust each other.
 
-Every replica accepts webhooks. Only the holder of the `renod` Lease in the Jobs namespace starts and settles Jobs and runs scheduled sweeps. The server creates the Lease automatically. `renod_leader` is 1 on the leader; other replicas report zero for the leader, queued and running gauges. On loss of leadership the replica stops its workers and rejoins the election without interrupting webhooks.
+## Guides
 
-On SIGTERM the pod fails readiness, keeps serving for five seconds while routes change, then allows ten seconds for open requests to finish. No `preStop` hook is needed. In parallel, the leader stops both workers before releasing the Lease. After a crash, a standby waits for the last advertised Lease duration (six seconds) and its next election retry. A restarted server container can reclaim its own Lease immediately if `POD_UID` is set from `metadata.uid` through the downward API. Set it only on a single server container running one server process per Pod. Without it, each process uses a random identity.
-
-A second Lease, `renod-start`, records the one Job whose start may still be in flight. Before reusing its slot, the server checks whether that Job started or changes its resource version so that a delayed start cannot succeed. Leave both Leases in place while replicas are running.
-
-## Gitea and Forgejo
-
-Choose the native provider for the instance. For Forgejo use `provider: forgejo`, the `forgejo` config section and the `FORGEJO_` environment prefix in place of `GITEA_`. A repository-selected Forgejo token cannot do the authenticated `/user` lookup; limit access through account memberships instead. Use a unique signing secret for each instance: Forgejo also sends Gitea compatibility headers.
-
-For Gitea set `provider: gitea`, `gitea.endpoint` to the HTTPS instance root (for example `https://git.example.com/`, not `/api/v1`), and `repositories` to an explicit list of allowed names or globs such as `example-org/*`. The endpoint must match the published HTTPS clone URLs. Set `GITEA_TOKEN` and `GITEA_WEBHOOK_SECRET` from separate secrets. For a private CA, point `gitea.ca-file` at a PEM bundle. This affects only the server. Mount trust roots independently in the worker and configure Node (`NODE_EXTRA_CA_CERTS`) and Git (`GIT_SSL_CAINFO`) there.
-
-Use a dedicated non-admin account with write access only to the intended repositories. Grant `read:user`, `read:organization`, `write:repository` and `write:issue`. Enable issues for the dashboard. Each worker gets the **same token** and can access everything that account can access, not just the repository being processed. The allowlist limits scheduling, not token permissions. Separate mutually untrusted repositories into different accounts and deployments. The server deletes each Job’s token Secret but never revokes this token. Rotate by rolling out a new token for the same account, waiting for old Jobs to finish and revoking the old token at the forge.
-
-Configure a native JSON webhook at `POST /webhook` with the signing secret and select pushes, issues and pull requests. A changed default-branch push, a body edit to an issue opened by the bot, or a body edit or closure of a `renovate/` pull request queues a run. The bot’s own edits and closures are ignored by numeric sender ID; other bots count. The handler budgets four seconds for delivery. Failed deliveries are not automatically retried: keep the hourly sweep enabled to catch missed work and new grants. The server checks current write access, repository state and the allowlist before starting, including for manual requests.
-
-## GitLab
-
-For GitLab, see [GitLab setup](docs/gitlab.md).
-
-## GitHub webhooks
-
-Point the GitHub App at `POST /webhook` and set `github.webhook-secret` to its webhook secret. A delivery without a valid `X-Hub-Signature-256` gets a 401. These events queue a run:
-
-| Event | When |
-| --- | --- |
-| `push` | To the default branch |
-| `issues` | Someone other than this GitHub App edits the body of an issue opened by this App, such as checking a box in the Dependency Dashboard |
-| `pull_request` | Someone other than this GitHub App closes a pull request of a `renovate/` branch or edits its body |
-| `installation` | The App is installed |
-| `installation_repositories` | Repositories are added to the App |
-
-The server always ignores `issues` and `pull_request` events sent by its own GitHub App so Renovate cannot trigger itself. Other bots can trigger runs by default. Set `github.ignore-bots` to `true` to ignore those bots for these two events too. This setting does not affect pushes, installation events, or which issue authors qualify.
-
-The server looks up its App’s bot account on the first qualifying delivery. If GitHub is unavailable before that lookup succeeds, qualifying issue and pull request deliveries get a 503 without queuing a run; the next qualifying delivery tries again. Pushes and installation events do not depend on this lookup.
-
-If Renovate adopts a dashboard opened by someone else with `ignorePrAuthor`, edits to that issue do not trigger a run.
-
-## Job template
-
-`jobs.template` is the path of a Job manifest with a container named `renovate`. [job.example.yaml](job.example.yaml) is a starting point. It reads Renovate's own configuration from a ConfigMap named `renovate-config`.
-
-The pinned full image runs as UID `12021` with group `0` and a read-only root filesystem. Keep the writable `/tmp` `emptyDir`: Renovate stores checkouts and its cache under `/tmp/renovate`, and the image redirects Go, npm and Cargo caches into `/tmp/containerbase/cache`. `fsGroup: 0` lets Renovate write to the volume without running as root. With `RENOVATE_BINARY_SOURCE=global`, Renovate uses the tools already in the image instead of installing them at runtime.
-
-The server sets the name, `suspend` and these variables of the `renovate` container:
-
-- `RENOVATE_PLATFORM`
-- `RENOVATE_ENDPOINT`
-- `RENOVATE_REPOSITORIES`
-- `RENOVATE_TOKEN`
-
-If the manifest leaves them out, `backoffLimit` is 0, `activeDeadlineSeconds` is 3600, `ttlSecondsAfterFinished` is 0, `restartPolicy` is `Never` and the service account token is not mounted. GitHub tokens expire after an hour, so a longer deadline does not help.
-
-The example sets `RENOVATE_EXIT_CODE_FOR_ERRORS` to `"true"` on the worker. With Renovate 45.56.1, this opts into its [experimental repository error exit codes](https://github.com/renovatebot/renovate/blob/45.56.1/docs/usage/self-hosted-configuration.md#exitcodeforerrors). These [repository results](https://github.com/renovatebot/renovate/blob/45.56.1/lib/workers/repository/error.ts#L129-L239) change a successful exit to a failed exit when no separate error-level message was logged:
-
-| Result | Exit without → with opt-in |
-| --- | --- |
-| `out-of-memory` | 0 → 3 |
-| `authentication-error`, `bad-credentials`, `integration-unauthorized`, `rate-limit-exceeded` | 0 → 4 |
-| `config-validation` (warning only), `config-secrets-exposed` | 0 → 5 |
-| `no-vulnerability-alerts`, `repository-changed`, `temporary-error` | 0 → 6 |
-| `external-host-error`, `lockfile-error`, `missing-api-credentials` | 0 → 7 |
-
-With the default `backoffLimit: 0`, a nonzero worker exit makes the Job a failed run. Onboarding, disabled, empty and forbidden results still map to exit 0 unless Renovate separately reports an error. Lookup warnings and nonfatal artifact warnings alone do not change the exit status. An inaccessible repository reported as `not-found` already fails with exit 1 because Renovate logs it at error level.
-
-The example's worker wrapper translates exit 4 to exit 75 only when Renovate's private JSON log also confirms `rate-limit-exceeded` for that repository. It passes other exits and the normal stdout/stderr logs through; it does not depend on a log collector. The Job opts in with `renod/retry-on-rate-limit: "true"` and a single `FailJob` rule for exit 75 of the `renovate` container. The server checks that rule and the Job's `PodFailurePolicy` failure reason; it does not read Pods or logs. The example needs Kubernetes with `podFailurePolicy` enabled (beta from 1.26, stable from 1.31), and requires `restartPolicy: Never`, the server's default. The wrapper uses Node from the pinned Renovate image and retains that image's entrypoint.
-
-Each rate-limited attempt counts as a failure. A suspended retry Job stores its earliest start time and attempt number, so replacing the server or leader does not reset the delay or consume a worker slot. The first retry waits five minutes plus up to one minute of jitter; the second waits ten minutes plus jitter. After two retries the next sweep can try again. Renovate's result does not report GitHub's `Retry-After`. A newer webhook or manual request takes over the waiting retry and can start without its delay. Cooling retries are not counted in the queued Jobs gauge, and their queue wait starts when the cooldown ends.
-
-The server does not add the exit-code variable, wrapper, opt-in annotation or policy to existing templates. It writes the reserved `renod/not-before` and `renod/retry-count` annotations only to delayed retry Jobs. For failure reporting without automatic retries, keep `RENOVATE_EXIT_CODE_FOR_ERRORS` and use the original command, without the wrapper, retry annotation or exit-75 policy. Leave the variable off to retain Renovate's original exit behavior. A custom worker command must preserve Renovate's exit status and must not use exit 75 with the retry policy unless that exit means a confirmed rate-limit abort.
-
-If GitHub is unavailable, the server keeps the Secret and retries revocation once a minute until the token expires. A requested rerun can start in the meantime. The server enables `ttlSecondsAfterFinished` only after deleting the Secret and queueing any requested rerun. Kubernetes measures the TTL from the time the Job finished. The default of 0 keeps no finished Jobs, so collect the pod logs elsewhere, or set a number of seconds in the manifest to keep them longer.
-
-The `renod-revocations` Secret holds unused tokens that the server could not revoke. The leader checks it on election and every 15 seconds. If a replica cannot record a failed revocation because the Secret is damaged or full, it pauses new runs until it can save or revoke the token. Repair a damaged Secret without discarding live entries. Delete it only while the server is stopped and the record is empty or **every entry** is over an hour old. The age of the Secret itself does not tell you when a token was added.
-
-## Queue identity and migration
-
-Use one provider, endpoint and bot account per namespace. The server records that identity in the immutable `renod-provider` Secret. It contains no credentials. Rotating the same account’s key or token does not change its identity. The server stays unready and rejects webhooks while it retries temporary Kubernetes errors. A mismatched identity stops startup.
-
-For the first upgrade, keep the original GitHub App ID and API endpoint on every replica. Only GitHub can adopt unlabelled Jobs and Secrets from the previous release. Those records do not identify their App ID; check your settings before the upgrade. Do not roll a GitHub-only binary into a namespace used by another provider.
-
-Prefer a fresh namespace when changing App, account or endpoint. To reuse one:
-
-1. Disable incoming webhooks, manual requests and scheduled runs. Leave the old server running until all waiting runs, active runs, reruns and credential cleanup finish. Remove any retained, settled Job history before switching.
-2. Check that `renod-revocations` is absent or its `pending.json` is `[]`. Do not print the record: it may contain live tokens. Stop all replicas, then recheck the queue and record. If there is still work, restart the old server to finish it.
-3. Delete the empty revocation Secret if present, then delete `renod-provider`. Draining alone does not remove the binding.
-4. Start the new server, check readiness, then enable its webhooks and schedule. For mirrored repositories, enable writes on only one forge.
-
-## Permissions
-
-The server reads token Secrets by name to revoke tokens even after a restart. This Role lets it read any Secret by name in its namespace, so use a dedicated namespace:
-
-<!-- docgen:code file=role.example.yaml -->
-```yaml
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: renod
-rules:
-  - apiGroups: [coordination.k8s.io]
-    resources: [leases]
-    verbs: [create, get, update]
-  - apiGroups: [batch]
-    resources: [jobs]
-    verbs: [create, get, list, watch, patch, delete]
-  - apiGroups: [""]
-    resources: [secrets]
-    verbs: [create, get, update, delete]
-```
-<!-- /docgen:code -->
-
-The server needs the verbs shown above. The `run` command needs `list`, `create` and `patch` on Jobs and `get` on `renod-provider`. Run the server first. Only GitHub can initialize an unbound namespace from `run`; that also needs `get` on `renod-revocations` and `create` on Secrets. Prefer a pre-bound namespace to granting the CLI those additional permissions.
-
-## Manual runs
-
-```sh
-renod run example-org/app
-```
-
-This queues a run without taking leadership or requesting a token. It does not wait for a server to be running. Use the same configuration as the server: run it in the server's container for Kubernetes, or as the same user on the same host for local and Docker runs. GitHub manual requests do not apply repository globs. Gitea, Forgejo and GitLab enforce the allowlist. The server verifies the worker’s access before starting the run. For both host runners, start the server once before using `run`: a manual client can join an existing queue, not initialize one.
-
-## Local runner
-
-**Only use trusted repositories and tools.** The local runner is for development and demos on Linux and macOS. It runs as the server user, not in a sandbox. Use a dedicated disposable account. A worker can read same-user files, process environments and sockets, change queue state, escape its process group and reach internal networks. There are no built-in CPU, memory or egress limits. Do not use this mode if workers must be unable to access server credentials.
-
-Install Renovate and its tools on the host. Keep your provider settings, restrict `repositories` to trusted projects, and replace the `jobs` section in your server configuration. For example, to preview changes without opening PRs:
-
-```yaml
-jobs:
-  runner: local
-  state-dir: /home/demo/.local/state/renod
-  command: [/usr/local/bin/renovate]
-  env: {RENOVATE_DRY_RUN: full}
-  retention: 10m
-```
-
-Use a private, persistent directory on a local disk, with an absolute path and no symlinks. The server creates it with mode `0700`. Use one directory per installation; never copy, replace or share a live queue across hosts. All instances and `run` must agree on the provider, endpoint and worker settings. The server binds the directory to the provider instance and authenticated App or bot account. For a different identity, drain the old queue and use a new directory. A file lock elects one leader for sweeps and dispatch. It watches the queue directory and checks capacity again before each worker starts.
-
-For rolling restarts, use separate ports behind a readiness-aware proxy. Wait for the follower to become ready before stopping the leader. A hung leader keeps its lock; there is no timed takeover. Use compatible versions and immutable command and config paths until old work drains. Back up only after draining. File and directory sync protect against server crashes, not loss of the host or disk; do not assume power-loss durability on macOS.
-
-The command runs directly with literal arguments. The default `renovate` is resolved on `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`. Workers get a fresh working directory, home, temp and cache, JSON logging, global tools and the same four managed Renovate variables as Kubernetes. They do not inherit the server environment. Use only nonsecret arguments and `jobs.env` literals: queue records store them. If set, `jobs.worker-config` must point to a separate trusted standalone Renovate file without credentials or relative imports. Paths are saved at enqueue, not the contents of those files.
-
-A detached supervisor enforces `jobs.deadline` from launch, not enqueue (default and maximum one hour). It sends TERM to the worker process group, then KILL after up to ten seconds. Failures and timeouts do not automatically rerun. Under `attempts/<attempt>` the supervisor rotates `stdout.log` and `stderr.log` at 1 MiB each, keeping one previous file per stream. Treat logs as sensitive. The server keeps the repository token in a separate private file until cleanup, not for history. After cleanup and rerun handling, it deletes the attempt and logs by default. Positive retention runs from completion. Both host runners retry unused GitHub credentials that could not be revoked from a private `releases.json` file. A crash before token persistence can leave a grant valid until expiry. Gitea, Forgejo and GitLab use a shared bot token, which is never revoked by the server.
-
-Restart only the server process to keep runs alive; configure your service manager not to kill supervisors with it. A new leader adopts running work. If a supervisor disappears without recording completion and its lock is free, a changed host boot ID proves the worker has stopped. The server then marks the attempt failed, clears scratch, and handles token cleanup and any requested rerun. A container restart is not a host reboot. Use the host's stable boot ID, never a per-container replacement. If either boot ID is missing, unreadable or unchanged, the server logs the attempt ID and keeps its slot occupied. Do not assume the deadline stopped the worker. Verify the worker and all descendants have stopped, for example after a host reboot. `worker.json` is diagnostic only; never signal a PID from it without verifying identity. **Only after confirming termination**, put the exact attempt ID in a mode `0600` file named `attempts/<attempt>/confirmed-stopped` under the state directory. On its next active-run check the leader marks that attempt failed and resumes cleanup. Never delete lock files to force a restart.
-
-## Docker runner
-
-Run the server and Docker Engine on the same Linux host. **Access to a rootful Docker socket is effectively root access to the host**, even if the socket is mounted read-only. Use a dedicated host and give the socket to the server, never to a worker. For rootless Podman use the same `docker` runner and point `jobs.docker.socket` at the user's API socket (for example `/run/user/1000/podman/podman.sock`). That socket grants control as the Podman user. The engine must support Docker API v1.40. Tested with Docker 29.9.0 and rootless Podman 6.1.3 using a small probe image, not the Renovate image.
-
-Add this `jobs` section to your GitHub App and repository settings. Replace the image pin with one you have already loaded into that engine:
-
-```yaml
-jobs:
-  runner: docker
-  state-dir: /srv/renod
-  docker:
-    socket: /var/run/docker.sock
-    image: ghcr.io/renovatebot/renovate@sha256:4e435675102f4823a918e08d90593acc6fe8fddd83a3d636d44dfec450727c47
-    network: renovate-egress
-    memory: 12Gi
-    tmp-size: 2Gi
-```
-
-1. Use a static Linux server binary built for the worker architecture (`CGO_ENABLED=0`). It also runs inside the worker, so the filesystem holding the helper must allow execution. The image must provide `renovate` or the absolute executable in `jobs.command`. The image must not declare volumes or an active health check. The server never pulls images. Use a fully qualified digest pin or the complete local image ID (`sha256:` followed by 64 lowercase hex digits), not a tag alone. Check the reference with `docker image inspect` on the same engine.
-2. Give the server user a private persistent directory (`0700`) on local disk, without symlinks. It holds queue state and credentials. If the server runs in a container, bind the directory at **the same absolute path** inside and outside the container. Docker resolves bind sources on the daemon host. Use one directory and one engine per installation. For a rolling restart, share both between replicas and follow the local runner's proxy and locking instructions.
-3. Create the dedicated network before starting work. **A Docker network does not guarantee internet-only egress.** Enforce policy outside the server, with a firewall or egress gateway. Allow controlled DNS and public destinations; block peers, the host, metadata services, internal and link-local ranges, cluster networks and Tailscale. Test IPv4 and IPv6 from the worker network before enabling sweeps.
-4. Budget memory per concurrent worker. The writable tmpfs consumes part of the container's memory limit. Set `cpu-millis` and `pids-limit` under `jobs.docker` to cap CPU and process count. Keep secrets out of arguments, `jobs.env` and worker config. Treat worker logs as sensitive; external log stores can outlive `jobs.retention`.
-
-Workers run as `12021:0` with a read-only root, no capabilities, no new privileges, seccomp filtering and private scratch space. The server starts a waiting helper, records its container ID, claims the slot and only then delivers a repository token over a private read-only bind mount. The token is visible to worker code, not stored in engine metadata. The helper redacts the literal token from child output, not encoded or deliberately disguised copies. Use trusted images and review worker configuration.
-
-A replacement server adopts active containers. The helper enforces the deadline even without a leader. Keep a server running to revoke credentials and remove completed jobs. By default no history remains after cleanup. With `jobs.retention` set, read retained output with `docker logs` or `podman logs`; the job's private files are not retained with the logs. Do not restart containers by hand or switch storage behind the API socket. Podman identity uses the host name, storage driver and graph root because its compatibility ID changes between requests.
-
-`/readyz` checks the queue and the engine's API version, ping and identity. The runner checks the image and network at dispatch, not during readiness probes. If readiness passes but jobs fail to start, verify the exact image reference and `docker network inspect renovate-egress` on the configured engine.
-
-Both host runners reserve one slot for a damaged repository history until it can be read again. Do not delete the file to free capacity: its worker may still be running. If the engine is reachable but a particular container cannot be identified or inspected, the leader keeps its slot and credential and retries automatically. Other repositories can still use the remaining slots. A failed engine identity or connectivity check blocks dispatch across the installation.
-
-## Endpoints
-
-| Path | Use |
-| --- | --- |
-| `POST /webhook` | Webhook deliveries for the selected provider |
-| `GET /healthz` | Liveness |
-| `GET /readyz` | Requires a bound queue and a Kubernetes Jobs list or a writable host queue. Docker also checks the engine. Fails while draining |
-| `GET /metrics` | Prometheus metrics |
-
-If webhooks are enabled, only `/webhook` has to be reachable from the configured forge.
+- [Install on Kubernetes](docs/install.md): manifests, credentials, and the first dry run.
+- [Set up providers and webhooks](docs/webhooks.md): GitHub, Gitea, Forgejo, and [GitLab](docs/gitlab.md).
+- [Choose a runner](docs/runners.md): Kubernetes, Docker or rootless Podman, and local processes.
+- [Configure a Kubernetes Job](docs/job-template.md): worker image, template fields, and Job history.
+- [Operate renod](docs/operations.md): queue runs, read logs, and roll out changes.
+- [Monitor renod](docs/metrics.md): scrape metrics and set alerts.
+- [Limit access](docs/security.md): protect credentials and restrict worker egress.
+- [Troubleshoot a run](docs/troubleshooting.md): readiness, deliveries, and worker failures.
 
 ## Configuration
 
-Configuration is read from `config.yaml` in the working directory (or the file passed with `--config`), environment variables, and command-line flags. Copy [config.example.yaml](config.example.yaml) to `config.yaml` to get started.
+Copy [config.example.yaml](config.example.yaml) to `config.yaml` or pass a path with `--config`. Environment variables override the file and command-line flags override both. Keep secrets out of files you commit and out of command-line arguments.
 
 <!-- configulator:begin -->
 
