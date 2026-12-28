@@ -10,6 +10,7 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs/github"
+	"github.com/prometheus/client_golang/prometheus"
 	coordinationclient "k8s.io/client-go/kubernetes/typed/coordination/v1"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/flowcontrol"
@@ -31,8 +32,34 @@ func KubernetesCursorClient(config *rest.Config, m *metrics.Metrics) (coordinati
 }
 
 func OpenHostQueue(ctx context.Context, cfg *config.Config, gh *github.Client, m *metrics.Metrics) error {
-	_, err := newHostQueue(ctx, cfg, gh, m)
-	return err
+	p := &provider{issuer: gh, platform: github.Platform(cfg.GitHub.Endpoint), names: github.Names(), valid: github.Names().Valid}
+	if gh != nil {
+		p.retries = gh
+	}
+	p.binding = vcs.NewBinding(p.platform, "1", true)
+	q, err := newHostQueue(ctx, cfg, p, m)
+	if err != nil {
+		return err
+	}
+	return q.bindOnce(ctx)
+}
+
+func ForgeQueue(ctx context.Context, cfg *config.Config, manual bool) (*job.Controller, error) {
+	m := metrics.New(prometheus.NewRegistry())
+	p, err := selectProvider(ctx, cfg, manual, m)
+	if err != nil {
+		return nil, err
+	}
+	q, err := newQueue(ctx, cfg, p, m)
+	if err != nil {
+		return nil, err
+	}
+	if !manual {
+		if err := q.bindOnce(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return q.Controller, nil
 }
 
 func RunTerm(ctx context.Context, q *job.Controller, gh *github.Client, scheduled func(context.Context)) {

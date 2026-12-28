@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 )
 
 var (
@@ -21,6 +22,9 @@ type Store struct{}
 
 func (*Store) ID() string { return "" }
 
+func OpenBound(context.Context, string, string, vcs.Binding, bool) (*Store, error) {
+	return nil, errors.ErrUnsupported
+}
 func Open(context.Context, string, string) (*Store, error)                   { return nil, errors.ErrUnsupported }
 func (*Store) WithLock(context.Context, func(*os.Root) error) error          { return errors.ErrUnsupported }
 func Read(*os.Root, string) ([]byte, error)                                  { return nil, errors.ErrUnsupported }

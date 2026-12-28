@@ -13,7 +13,6 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/job/host/runner"
 	"github.com/USA-RedDragon/renovate-server/internal/job/local"
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/github"
 	"github.com/spf13/cobra"
 )
 
@@ -49,37 +48,32 @@ func checkWorkerConfig(worker, server string) error {
 	return nil
 }
 
-func bindInstallation(ctx context.Context, store *host.Store, app config.GitHub) error {
-	const name = "installation"
-	binding := fmt.Sprintf("github:%d:%s", app.AppID, app.Endpoint)
-	return store.WithLock(ctx, func(root *os.Root) error {
-		prior, err := host.Read(root, name)
-		if errors.Is(err, os.ErrNotExist) {
-			return host.Write(root, name, []byte(binding))
-		}
+func newHostQueue(ctx context.Context, cfg *config.Config, p *provider, m *metrics.Metrics) (*jobQueue, error) {
+	q := new(jobQueue)
+	q.bind = func(ctx context.Context) error {
+		b, err := p.resolveBinding(ctx)
 		if err != nil {
 			return err
 		}
-		if string(prior) != binding {
-			return errors.New("jobs.state-dir belongs to another GitHub App or endpoint")
+		store, err := host.OpenBound(ctx, cfg.Jobs.StateDir, cfg.Jobs.Runner, b, p.issuer == nil)
+		if err != nil {
+			return fmt.Errorf("open host queue (requires Linux or macOS and a private local directory): %w", err)
 		}
-		return nil
-	})
+		return q.useHost(store, cfg.Jobs, p, m)
+	}
+	if p.issuer == nil {
+		if err := q.bindOnce(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return q, nil
 }
 
-func newHostQueue(ctx context.Context, cfg *config.Config, tokens *github.Client, m *metrics.Metrics) (*jobQueue, error) {
-	jobs := cfg.Jobs
-	store, err := host.Open(ctx, jobs.StateDir, jobs.Runner)
-	if err != nil {
-		return nil, fmt.Errorf("open host queue (requires Linux or macOS and a private local directory): %w", err)
+func (q *jobQueue) useHost(store *host.Store, jobs config.Jobs, p *provider, m *metrics.Metrics) error {
+	if p.retries != nil {
+		p.retries.SetReleaseStore(store)
 	}
-	if err := bindInstallation(ctx, store, cfg.GitHub); err != nil {
-		return nil, err
-	}
-	if tokens != nil {
-		tokens.SetReleaseStore(store)
-	}
-	platform := github.Platform(cfg.GitHub.Endpoint)
+	platform := p.platform
 	if jobs.Deadline != nil {
 		platform.Deadline = *jobs.Deadline
 	}
@@ -87,13 +81,16 @@ func newHostQueue(ctx context.Context, cfg *config.Config, tokens *github.Client
 	var backend job.Runner
 	check := store.Check
 	if jobs.Runner == config.RunnerDocker {
-		containers, err := docker.New(store, jobs.StateDir, spec, jobs.Docker, tokens)
+		containers, err := docker.New(store, jobs.StateDir, spec, jobs.Docker, p.issuer)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		backend, check = containers, containers.Check
 	} else {
-		backend = runner.New(store, spec, tokens, local.Launch(jobs.StateDir))
+		backend = runner.New(store, spec, p.issuer, local.Launch(jobs.StateDir))
 	}
-	return &jobQueue{Controller: job.New(backend, tokens, jobs.Concurrency, m), lead: func(ctx context.Context, work func(context.Context)) { store.Lead(ctx, m, work) }, checkAPI: check}, nil
+	q.Controller = job.NewWithValidation(backend, p.issuer, jobs.Concurrency, m, p.valid)
+	q.lead = func(ctx context.Context, work func(context.Context)) { store.Lead(ctx, m, work) }
+	q.checkAPI = check
+	return nil
 }

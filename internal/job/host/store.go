@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
+
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 )
 
 const (
@@ -31,9 +33,11 @@ var (
 )
 
 type identity struct {
-	Schema  int    `json:"schema"`
-	Backend string `json:"backend"`
-	ID      string `json:"id"`
+	Instance  string `json:"instance,omitempty"`
+	Principal string `json:"principal,omitempty"`
+	Schema    int    `json:"schema"`
+	Backend   string `json:"backend"`
+	ID        string `json:"id"`
 }
 
 type Store struct {
@@ -92,6 +96,18 @@ func createDir(dir string) error {
 }
 
 func Open(ctx context.Context, dir, backend string) (*Store, error) {
+	return openStore(ctx, dir, backend, vcs.Binding{}, false)
+}
+
+// OpenBound pins the first authenticated server's identity under the initialization lock.
+func OpenBound(ctx context.Context, dir, backend string, b vcs.Binding, manual bool) (*Store, error) {
+	if b.Instance == "" || !manual && b.Principal == "" {
+		return nil, ErrForeign
+	}
+	return openStore(ctx, dir, backend, b, manual)
+}
+
+func openStore(ctx context.Context, dir, backend string, b vcs.Binding, manual bool) (*Store, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -123,7 +139,10 @@ func Open(ctx context.Context, dir, backend string) (*Store, error) {
 		return nil, err
 	}
 	if len(entries) == 0 {
-		if err := initialize(root, backend); err != nil {
+		if manual {
+			return nil, ErrForeign
+		}
+		if err := initialize(root, backend, b); err != nil {
 			return nil, err
 		}
 	}
@@ -131,10 +150,13 @@ func Open(ctx context.Context, dir, backend string) (*Store, error) {
 	if err := s.load(root, backend); err != nil {
 		return nil, err
 	}
+	if b.Instance != "" && (s.id.Instance != b.Instance || s.id.Principal == "" || b.Principal != "" && s.id.Principal != b.Principal) {
+		return nil, ErrForeign
+	}
 	return s, nil
 }
 
-func initialize(root *os.Root, backend string) error {
+func initialize(root *os.Root, backend string, b vcs.Binding) error {
 	for _, name := range []string{stateLock, leaderLock} {
 		f, err := lockFile(root, name, os.O_CREATE|os.O_EXCL)
 		if err != nil {
@@ -149,7 +171,7 @@ func initialize(root *os.Root, backend string) error {
 			return err
 		}
 	}
-	data, err := json.Marshal(identity{Schema: 1, Backend: backend, ID: rand.Text()})
+	data, err := json.Marshal(identity{Schema: 1, Instance: b.Instance, Principal: b.Principal, Backend: backend, ID: rand.Text()})
 	if err != nil {
 		return err
 	}

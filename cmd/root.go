@@ -18,6 +18,7 @@ import (
 	"github.com/USA-RedDragon/configulator/v2"
 	"github.com/USA-RedDragon/renovate-server/internal/config"
 	"github.com/USA-RedDragon/renovate-server/internal/job"
+	"github.com/USA-RedDragon/renovate-server/internal/job/host"
 	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
 	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes/leader"
 	"github.com/USA-RedDragon/renovate-server/internal/metrics"
@@ -244,7 +245,7 @@ func readyWebhook(p *provider, enqueue webhook.EnqueueFunc, m *metrics.Metrics, 
 func (q *jobQueue) awaitBinding(ctx context.Context) error {
 	for delay := time.Second; ; delay = min(2*delay, apiTimeout) {
 		err := q.bindOnce(ctx)
-		if err == nil || errors.Is(err, kubernetes.ErrForeign) || errors.Is(err, errPermanentProvider) {
+		if err == nil || errors.Is(err, kubernetes.ErrForeign) || errors.Is(err, host.ErrForeign) || errors.Is(err, host.ErrIdentity) || errors.Is(err, errPermanentProvider) {
 			return err
 		}
 		if ctx.Err() == nil {
