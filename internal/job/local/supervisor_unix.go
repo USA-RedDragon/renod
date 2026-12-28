@@ -67,6 +67,10 @@ func inherited(dir string, ticket runner.Ticket, lock, notify *os.File) error {
 
 // Supervise owns the deadline and the attempt lock independently of the server.
 func Supervise(args []string) error {
+	return supervise(args, workerPath)
+}
+
+func supervise(args []string, nodePath string) error {
 	if len(args) != 3 {
 		return errors.New("missing supervisor arguments")
 	}
@@ -92,10 +96,17 @@ func Supervise(args []string) error {
 	// Losing the parent after claim must not cancel execution.
 	_, _ = notify.Write([]byte{1})
 	_ = notify.Close()
-	worker := process{Worker: Worker{Command: run.Command, Env: run.Env, Config: run.Config, Platform: run.Platform}}
-	err = worker.execute(filepath.Join(dir, ticket.Dir()), run.Repository, run.Credential, run.Deadline)
+	worker := process{
+		Worker:           Worker{Command: run.Command, Env: run.Env, Config: run.Config, Platform: run.Platform},
+		retryOnRateLimit: run.RetryOnRateLimit,
+		nodePath:         nodePath,
+	}
+	rateLimited, err := worker.execute(filepath.Join(dir, ticket.Dir()), run.Repository, run.Credential, run.Deadline)
 	if errors.Is(err, ErrUncertain) {
 		return err
+	}
+	if rateLimited {
+		return ticket.FinishRateLimitedAt(context.Background(), store, worker.started, worker.finished)
 	}
 	return ticket.FinishAt(context.Background(), store, err != nil, worker.started, worker.finished)
 }
