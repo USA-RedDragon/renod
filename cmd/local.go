@@ -16,6 +16,14 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// ExitCode converts a confirmed private worker result into its process exit code.
+func ExitCode(args []string, err error) int {
+	if len(args) == 1 && args[0] == docker.WorkerCommand {
+		return docker.WorkerExitCode(err)
+	}
+	return 1
+}
+
 func newContainerCommand() *cobra.Command {
 	return &cobra.Command{Use: docker.WorkerCommand, Hidden: true, Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error { return docker.Worker() }}
 }

@@ -35,10 +35,11 @@ func forbidden(p packageInfo, dep string) bool {
 	const local = job + "/local"
 	const docker = job + "/docker"
 	hostBackend := path == docker || path == local
+
 	if dep == job+"/runnertest" && p.ForTest != "" && (hostBackend || path == kube) {
 		return false
 	}
-	if dep == host && (path == host+"/runner" || hostBackend) || dep == host+"/runner" && hostBackend {
+	if hostBackend && slices.Contains([]string{host, host + "/runner", job + "/worker"}, dep) || dep == host && path == host+"/runner" {
 		return false
 	}
 	if path == dep {

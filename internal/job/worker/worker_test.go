@@ -6,8 +6,7 @@ import (
 	"testing"
 
 	"github.com/USA-RedDragon/renod/internal/job/worker"
-	batchv1 "k8s.io/api/batch/v1"
-	"sigs.k8s.io/yaml"
+	"github.com/goccy/go-yaml"
 )
 
 func TestWrap(t *testing.T) {
@@ -34,7 +33,18 @@ func TestManifestParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var job batchv1.Job
+	var job struct {
+		Spec struct {
+			Template struct {
+				Spec struct {
+					Containers []struct {
+						Name string   `yaml:"name"`
+						Args []string `yaml:"args"`
+					} `yaml:"containers"`
+				} `yaml:"spec"`
+			} `yaml:"template"`
+		} `yaml:"spec"`
+	}
 	if err := yaml.Unmarshal(manifest, &job); err != nil {
 		t.Fatal(err)
 	}

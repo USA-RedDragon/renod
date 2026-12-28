@@ -10,7 +10,6 @@ import (
 	cpflag "github.com/USA-RedDragon/configulator/v2/flags/pflag"
 	"github.com/USA-RedDragon/renod/cmd"
 	"github.com/USA-RedDragon/renod/internal/config"
-	"github.com/USA-RedDragon/renod/internal/job/docker"
 	"github.com/goccy/go-yaml"
 )
 
@@ -52,9 +51,6 @@ func main() {
 
 	if err := rootCmd.Execute(); err != nil {
 		slog.Error("Encountered an error.", "error", err.Error())
-		if len(os.Args) == 2 && os.Args[1] == docker.WorkerCommand {
-			os.Exit(docker.WorkerExitCode(err))
-		}
-		os.Exit(1)
+		os.Exit(cmd.ExitCode(os.Args[1:], err))
 	}
 }
