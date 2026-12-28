@@ -60,7 +60,7 @@ func (e *env) checkRollingRun(repo string, wantJob, wantToken vcs.Binding) batch
 	return j
 }
 
-// Both older releases ignore extra labels and write back the existing Secret.
+// The previous binding format ignores extra labels and writes back the existing Secret.
 func (e *env) rollback(j batchv1.Job) {
 	e.t.Helper()
 	ctx := e.t.Context()
@@ -97,7 +97,7 @@ func (e *env) checkRollingReleases(want vcs.Binding) {
 
 func TestRollingUpgradeRollback(t *testing.T) {
 	t.Parallel()
-	for version, cursor := range map[string]bool{"v0.3.2": false, "397a45e": true} {
+	for version, cursor := range map[string]bool{"without cursor": false, "with cursor": true} {
 		t.Run(version, func(t *testing.T) { t.Parallel(); rollingUpgrade(t, cursor) })
 	}
 }

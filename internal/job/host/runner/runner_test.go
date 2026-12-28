@@ -44,6 +44,26 @@ func waiting(t *testing.T, r *runner.Runner) job.Run {
 	}
 	return runs[0]
 }
+func TestFreshStateDirectoryDoesNotAdoptPreviousRuns(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Dir(stateDir(t))
+	oldStore := open(t, filepath.Join(dir, "renovate-server"))
+	spec := runner.Spec{Platform: vcs.Platform{Deadline: time.Hour}}
+	old := runner.New(oldStore, spec, new(issuer), nil)
+	prior := waiting(t, old)
+	newStore := open(t, filepath.Join(dir, "renod"))
+	next := runner.New(newStore, spec, new(issuer), nil)
+	if oldStore.ID() == newStore.ID() {
+		t.Fatal("fresh state reused the previous installation ID")
+	}
+	if runs, err := next.List(t.Context()); err != nil || len(runs) != 0 {
+		t.Fatalf("fresh state adopted %d old runs, error %v", len(runs), err)
+	}
+	if runs, err := old.List(t.Context()); err != nil || len(runs) != 1 || runs[0].ID != prior.ID || runs[0].State != queue.Waiting {
+		t.Fatalf("previous run did not remain waiting: %v", err)
+	}
+}
+
 func TestFencedAfterRestart(t *testing.T) {
 	t.Parallel()
 	dir := stateDir(t)
