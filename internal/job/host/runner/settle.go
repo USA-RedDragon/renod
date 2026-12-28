@@ -28,6 +28,7 @@ func (r *record) abandon(root *os.Root) (vcs.Credential, error) {
 		return vcs.Credential{}, err
 	}
 	r.Attempt = ""
+	r.ClaimBlocked = false
 	r.Revision++
 	return credential, nil
 }

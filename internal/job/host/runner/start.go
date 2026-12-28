@@ -60,7 +60,7 @@ const planFile = "dispatch-plan"
 func (q *Runner) stage(root *os.Root, h history, run job.Run, credential vcs.Credential) (Ticket, *os.File, error) {
 	r := h.find(run.Name)
 	ref, ok := run.Reference.(reference)
-	if !ok || r == nil || r.state() != queue.Waiting || r.Attempt != "" {
+	if !ok || r == nil || r.state() != queue.Waiting || r.Attempt != "" || time.Now().Before(r.NotBefore) {
 		return Ticket{}, nil, errStale
 	}
 	plan, err := host.Read(root, planFile)
@@ -171,7 +171,7 @@ func (t Ticket) access(ctx context.Context, store *host.Store, from queue.State,
 			return err
 		}
 		r := h.find(t.Name)
-		if r == nil || r.ticket() != t || t.Attempt == "" || r.state() != from {
+		if r == nil || r.ticket() != t || t.Attempt == "" || r.state() != from || r.ClaimBlocked {
 			return errStale
 		}
 		if err := apply(root, r); err != nil || !write {
@@ -189,6 +189,9 @@ func (t Ticket) Claim(ctx context.Context, store *host.Store) (Execution, error)
 func (t Ticket) claim(ctx context.Context, store *host.Store, boot string) (Execution, error) {
 	var execution Execution
 	err := t.transition(ctx, store, queue.Waiting, func(root *os.Root, r *record) error {
+		if time.Now().Before(r.NotBefore) {
+			return errStale
+		}
 		if err := r.capacity(ctx, root); err != nil {
 			return err
 		}
@@ -214,13 +217,24 @@ func (t Ticket) Finish(ctx context.Context, store *host.Store, failed bool) erro
 
 // FinishAt records observed worker times. Only the retention clock falls back to now.
 func (t Ticket) FinishAt(ctx context.Context, store *host.Store, failed bool, started, finished time.Time) error {
+	return t.finishAt(ctx, store, failed, false, started, finished)
+}
+
+// FinishRateLimitedAt records a trusted rate-limit exit, applying the frozen retry policy.
+func (t Ticket) FinishRateLimitedAt(ctx context.Context, store *host.Store, started, finished time.Time) error {
+	return t.finishAt(ctx, store, true, true, started, finished)
+}
+
+func (t Ticket) finishAt(ctx context.Context, store *host.Store, failed, rateLimited bool, started, finished time.Time) error {
 	return t.transition(ctx, store, queue.Running, func(_ *os.Root, r *record) error {
 		r.StartedAt, r.FinishedAt = started.UTC(), finished.UTC()
 		r.End = r.FinishedAt
-		if now := time.Now().UTC(); r.End.IsZero() || r.End.After(now) {
+		now := time.Now().UTC()
+		if r.End.IsZero() || r.End.After(now) {
 			r.End = now
 		}
 		r.Failed = failed
+		r.Retryable = rateLimited && r.Spec.RetryOnRateLimit && r.End.Equal(r.FinishedAt) && r.completedBeforeDeadline()
 		return nil
 	})
 }

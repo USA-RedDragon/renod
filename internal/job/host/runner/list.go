@@ -195,8 +195,10 @@ func (r *record) capacity(ctx context.Context, root *os.Root) error {
 			if active.state() == queue.Running {
 				slots--
 			}
-			if key == target && (active.state() == queue.Running || active.describe().PendingRerun) {
-				blocked = true
+			if key == target {
+				run := active.describe()
+				_, retry := run.NextRetry()
+				blocked = blocked || run.State == queue.Running || run.PendingRerun || retry
 			}
 		}
 		if slots <= 0 || blocked {

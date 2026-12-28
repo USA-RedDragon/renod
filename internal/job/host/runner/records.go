@@ -22,13 +22,14 @@ import (
 
 // Spec freezes worker settings at enqueue; concurrency comes from the dispatching leader.
 type Spec struct {
-	Concurrency int
-	Command     []string
-	Env         map[string]string
-	Config      string
-	Platform    vcs.Platform
-	Retention   time.Duration
-	External    json.RawMessage `json:",omitempty"`
+	Concurrency      int
+	Command          []string
+	Env              map[string]string
+	Config           string
+	Platform         vcs.Platform
+	Retention        time.Duration
+	External         json.RawMessage `json:",omitempty"`
+	RetryOnRateLimit bool
 }
 
 // Ticket identifies one launch attempt, not just the reusable queue entry.
@@ -44,6 +45,10 @@ type record struct {
 	QueuedAt, Deadline, End             time.Time
 	StartedAt, FinishedAt               time.Time `json:",omitzero"`
 	Failed, Released, Consumed, Settled bool
+	ClaimBlocked                        bool `json:",omitempty"`
+	Retryable, RetryScheduled           bool
+	RetryCount                          int       `json:",omitempty"`
+	NotBefore                           time.Time `json:",omitzero"`
 	Spec                                Spec
 }
 
@@ -97,7 +102,8 @@ func (r *record) describe() job.Run {
 		ID: r.ID, Name: ticket.Name, Repository: r.Repository, Rerun: r.Rerun,
 		StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
 		Settled: r.Settled, CleanupPending: r.Consumed && !r.Settled,
-		Failed: r.Failed, Reference: reference{Ticket: ticket, Revision: r.Revision, Deadline: r.Deadline},
+		Failed: r.Failed, Retryable: r.Retryable, RetryCount: r.RetryCount, NotBefore: r.NotBefore,
+		Reference: reference{Ticket: ticket, Revision: r.Revision, Deadline: r.Deadline},
 	}
 }
 
@@ -128,7 +134,7 @@ func (r *record) valid(key string) bool {
 	if !validID(r.ID) || r.Revision == 0 || r.QueuedAt.IsZero() || hash(r.Repository) != key || r.Trigger == "" || r.Spec.Platform.Deadline <= 0 || r.Spec.Retention < 0 {
 		return false
 	}
-	if r.Attempt != "" && !validID(r.Attempt) {
+	if !r.validRetry() || r.Attempt != "" && !validID(r.Attempt) || r.ClaimBlocked && (r.Attempt == "" || !r.Deadline.IsZero()) {
 		return false
 	}
 	if r.Deadline.IsZero() {
@@ -141,6 +147,24 @@ func (r *record) valid(key string) bool {
 		return !r.Failed && !r.Released && !r.Consumed && !r.Settled
 	}
 	return !r.Settled || r.Released && r.Consumed
+}
+
+func (r *record) validRetry() bool {
+	if r.Trigger == queue.TriggerRetry {
+		if !r.Spec.RetryOnRateLimit || r.RetryCount <= 0 || r.NotBefore.IsZero() {
+			return false
+		}
+	} else if r.RetryCount != 0 || !r.NotBefore.IsZero() {
+		return false
+	}
+	if !r.Retryable {
+		return !r.RetryScheduled
+	}
+	return r.Spec.RetryOnRateLimit && r.Failed && r.End.Equal(r.FinishedAt) && r.completedBeforeDeadline()
+}
+
+func (r *record) completedBeforeDeadline() bool {
+	return !r.StartedAt.IsZero() && !r.FinishedAt.IsZero() && !r.FinishedAt.Before(r.StartedAt) && r.FinishedAt.Before(r.Deadline)
 }
 
 func validKey(key string) bool {
@@ -214,6 +238,13 @@ func (q *Runner) update(ctx context.Context, key string, change func(*os.Root, h
 func (q *Runner) Enqueue(ctx context.Context, repository string, trigger queue.Trigger, previous *job.Run) (queue.Outcome, error) {
 	outcome := queue.AlreadyQueued
 	err := q.update(ctx, hash(repository), func(_ *os.Root, h history) (history, error) {
+		if trigger == queue.TriggerRetry {
+			next := q.enqueueRetry(h, previous)
+			if next != nil {
+				outcome = queue.Queued
+			}
+			return next, nil
+		}
 		if previous != nil && !slices.ContainsFunc(h, func(r *record) bool { return r.ID == previous.ID && !r.Consumed && r.state() == queue.Finished }) {
 			return nil, nil
 		}
@@ -236,12 +267,38 @@ func (q *Runner) Enqueue(ctx context.Context, repository string, trigger queue.T
 			}
 			r.Rerun = trigger
 		} else {
+			if r.Trigger == queue.TriggerRetry {
+				// An enqueue-only client can fence a staged retry but cannot revoke its token.
+				r.ClaimBlocked = r.Attempt != ""
+				r.QueuedAt = time.Now().UTC()
+				r.RetryCount, r.NotBefore = 0, time.Time{}
+			}
 			r.Trigger = trigger
 		}
 		r.Revision++
 		return h, nil
 	})
 	return outcome, err
+}
+
+func (q *Runner) enqueueRetry(h history, previous *job.Run) history {
+	if previous == nil || len(h) == 0 || !q.spec.RetryOnRateLimit {
+		return nil
+	}
+	r := h[len(h)-1]
+	if r.RetryScheduled || r.ID != previous.ID || r.ticket().Name != previous.Name {
+		return nil
+	}
+	at, ok := r.describe().NextRetry()
+	if !ok {
+		return nil
+	}
+	// Publish the successor and its deduplication marker in the same history write.
+	r.RetryScheduled = true
+	return append(h, &record{
+		ID: rand.Text(), Revision: 1, Repository: r.Repository, Trigger: queue.TriggerRetry, QueuedAt: time.Now().UTC(), Spec: q.spec,
+		RetryCount: r.RetryCount + 1, NotBefore: at.UTC(),
+	})
 }
 
 // Finished looks up a completion again before cleanup and rerun consumption.
