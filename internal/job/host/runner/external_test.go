@@ -61,7 +61,7 @@ func TestExternalClaim(t *testing.T) {
 	if err := ticket.Deliver(ctx, store, publish); err != nil {
 		t.Fatal(err)
 	}
-	if err := ticket.FinishAt(ctx, store, false, time.Now().Add(-2*time.Hour)); err != nil {
+	if err := ticket.FinishAt(ctx, store, false, time.Time{}, time.Now().Add(-2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if err := ticket.Deliver(ctx, store, publish); err == nil || calls != 1 {

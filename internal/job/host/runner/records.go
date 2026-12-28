@@ -42,6 +42,7 @@ type record struct {
 	Revision                            uint64
 	Trigger, Rerun                      queue.Trigger
 	QueuedAt, Deadline, End             time.Time
+	StartedAt, FinishedAt               time.Time `json:",omitzero"`
 	Failed, Released, Consumed, Settled bool
 	Spec                                Spec
 }
@@ -84,6 +85,7 @@ func (r *record) describe() job.Run {
 			PendingRerun: !r.End.IsZero() && !r.Consumed && r.Rerun != "",
 		},
 		ID: r.ID, Name: ticket.Name, Repository: r.Repository, Rerun: r.Rerun,
+		StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
 		Settled: r.Settled, CleanupPending: r.Consumed && !r.Settled,
 		Failed: r.Failed, Reference: reference{ticket, r.Revision, r.Deadline},
 	}

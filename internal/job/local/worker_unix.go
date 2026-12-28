@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/USA-RedDragon/renovate-server/internal/job/host/runner"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 )
 
@@ -20,8 +21,17 @@ const workerPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 
 var errInvalidWorker = errors.New("invalid worker settings")
 
+type process struct {
+	Worker
+	started, finished time.Time
+}
+
 // Execute runs one worker in a fresh private tree under the claimed attempt.
 func (w Worker) Execute(dir, repository string, credential vcs.Credential, deadline time.Time) error {
+	return (&process{Worker: w}).execute(dir, repository, credential, deadline)
+}
+
+func (w *process) execute(dir, repository string, credential vcs.Credential, deadline time.Time) error {
 	if !time.Now().Before(deadline) {
 		return context.DeadlineExceeded
 	}
@@ -35,7 +45,7 @@ func (w Worker) Execute(dir, repository string, credential vcs.Credential, deadl
 	return errors.Join(w.run(scratch, repository, credential, deadline), os.RemoveAll(scratch))
 }
 
-func (w Worker) run(scratch, repository string, credential vcs.Credential, deadline time.Time) error {
+func (w *process) run(scratch, repository string, credential vcs.Credential, deadline time.Time) error {
 	for _, name := range []string{"home", "tmp", "cache", "work"} {
 		if err := os.Mkdir(filepath.Join(scratch, name), 0o700); err != nil {
 			return fmt.Errorf("create worker directory: %w", err)
@@ -68,7 +78,7 @@ func (w Worker) run(scratch, repository string, credential vcs.Credential, deadl
 	}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	closeLogs := func() error { return errors.Join(stdout.Close(), stderr.Close(), root.Close()) }
-	if err := runGroup(cmd, deadline, root, closeLogs); err != nil {
+	if err := w.runGroup(cmd, deadline, root, closeLogs); err != nil {
 		return fmt.Errorf("run worker: %w", err)
 	}
 	return nil
@@ -128,7 +138,7 @@ func (w Worker) argv() ([]string, error) {
 	return nil, fmt.Errorf("resolve worker: %w", exec.ErrNotFound)
 }
 
-func runGroup(cmd *exec.Cmd, deadline time.Time, root *os.Root, closeLogs func() error) error {
+func (w *process) runGroup(cmd *exec.Cmd, deadline time.Time, root *os.Root, closeLogs func() error) error {
 	remaining := time.Until(deadline)
 	if remaining <= 0 {
 		return errors.Join(context.DeadlineExceeded, closeLogs())
@@ -144,13 +154,26 @@ func runGroup(cmd *exec.Cmd, deadline time.Time, root *os.Root, closeLogs func()
 	if err := cmd.Start(); err != nil {
 		return errors.Join(fmt.Errorf("start worker: %w", err), evidence.Close(), closeLogs())
 	}
-	evidenceErr := recordProcess(evidence, root, cmd.Process.Pid)
+	w.started = time.Now().UTC()
 	pid := cmd.Process.Pid
 	// Wait would release the leader PID, allowing reuse before the last signal.
 	exited := make(chan error, 1)
-	go func() { exited <- observeWorkerExit(pid) }()
+	finished := make(chan time.Time, 1)
+	go func() {
+		err := observeWorkerExit(pid)
+		if err == nil {
+			finished <- time.Now().UTC()
+		}
+		exited <- err
+	}()
+	evidenceErr := recordProcess(evidence, root, pid, w.started)
 	stopped := awaitGroup(exited, timer.C, func(expired bool) error { return stopGroup(pid, expired, exited) })
-	return errors.Join(evidenceErr, stopped, reapWorker(cmd, closeLogs))
+	reaped := reapWorker(cmd, closeLogs)
+	select {
+	case w.finished = <-finished:
+	default:
+	}
+	return errors.Join(evidenceErr, stopped, reaped)
 }
 
 func awaitGroup(exited <-chan error, expired <-chan time.Time, stop func(bool) error) error {
@@ -220,8 +243,8 @@ func reapWorker(cmd *exec.Cmd, closeLogs func() error) error {
 }
 
 // These identifiers are operator evidence only, never authority to signal.
-func recordProcess(file *os.File, root *os.Root, pid int) error {
-	err := json.NewEncoder(file).Encode(map[string]int{"pid": pid, "pgid": pid})
+func recordProcess(file *os.File, root *os.Root, pid int, started time.Time) error {
+	err := json.NewEncoder(file).Encode(runner.WorkerEvidence{PID: pid, PGID: pid, StartedAt: started})
 	if err := errors.Join(err, file.Sync(), file.Close()); err != nil {
 		return fmt.Errorf("record worker identity: %w", err)
 	}

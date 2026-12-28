@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -28,8 +29,20 @@ func normalizedBoot(raw string) string {
 	return id
 }
 
+// WorkerEvidence is published after a local process starts. Older supervisors only wrote IDs.
+type WorkerEvidence struct {
+	PID       int `json:"pid"`
+	PGID      int `json:"pgid"`
+	StartedAt time.Time
+}
+
 func (r *record) recoverRunning(root *os.Root, boot string) (bool, error) {
 	t := r.ticket()
+	// Evidence can still be in flight and never determines whether the run is active.
+	var evidence WorkerEvidence
+	if data, err := host.Read(root, t.Dir()+"/worker.json"); err == nil && json.Unmarshal(data, &evidence) == nil {
+		r.StartedAt = evidence.StartedAt
+	}
 	lock, err := host.TryLock(root, t.lock())
 	if errors.Is(err, host.ErrBusy) {
 		return false, nil

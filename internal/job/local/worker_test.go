@@ -299,8 +299,11 @@ func checkWorkerEvidence(t *testing.T, dir string, group int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ids map[string]int
-	if err := json.Unmarshal(data, &ids); err != nil || len(ids) != 2 || ids["pid"] != group || ids["pgid"] != group {
+	var ids struct {
+		PID, PGID int
+		StartedAt time.Time
+	}
+	if err := json.Unmarshal(data, &ids); err != nil || ids.StartedAt.IsZero() || ids.PID != group || ids.PGID != group {
 		t.Fatalf("unexpected evidence: %v", err)
 	}
 }

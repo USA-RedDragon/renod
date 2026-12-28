@@ -116,13 +116,14 @@ func (q *Runner) refresh(ctx context.Context, run job.Run) (job.Run, error) {
 		if err := q.confirmRemoved(ctx, t, id); err != nil {
 			return job.Run{}, err
 		}
-		return q.finish(ctx, t, true, time.Now())
+		return q.finish(ctx, t, true, ContainerState{})
 	}
 	if err != nil {
 		return job.Run{}, err
 	}
 	if c.State.Running || c.State.Paused {
 		if time.Now().Before(deadline) {
+			run.StartedAt = c.State.StartedAt
 			return run, q.grant(ctx, t)
 		}
 		c, err = q.terminate(ctx, t, id)
@@ -135,11 +136,11 @@ func (q *Runner) refresh(ctx context.Context, run job.Run) (job.Run, error) {
 		return job.Run{}, errors.New("unknown container state")
 	}
 	failed := state.ExitCode != 0 || state.OOMKilled || state.Dead || state.Status == "dead" || !state.FinishedAt.Before(deadline)
-	return q.finish(ctx, t, failed, state.FinishedAt)
+	return q.finish(ctx, t, failed, state)
 }
 
-func (q *Runner) finish(ctx context.Context, t runner.Ticket, failed bool, end time.Time) (job.Run, error) {
-	if err := t.FinishAt(ctx, q.store, failed, end); err != nil {
+func (q *Runner) finish(ctx context.Context, t runner.Ticket, failed bool, state ContainerState) (job.Run, error) {
+	if err := t.FinishAt(ctx, q.store, failed, state.StartedAt, state.FinishedAt); err != nil {
 		return job.Run{}, err
 	}
 	return q.Lookup(ctx, t.Name)

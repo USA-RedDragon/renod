@@ -195,16 +195,17 @@ func (t Ticket) claim(ctx context.Context, store *host.Store, boot string) (Exec
 
 // Finish merges the result with any rerun requested during execution.
 func (t Ticket) Finish(ctx context.Context, store *host.Store, failed bool) error {
-	return t.FinishAt(ctx, store, failed, time.Now())
+	return t.FinishAt(ctx, store, failed, time.Time{}, time.Time{})
 }
 
-// FinishAt measures retention from the external worker's exit, even after an outage.
-func (t Ticket) FinishAt(ctx context.Context, store *host.Store, failed bool, at time.Time) error {
+// FinishAt records observed worker times. Only the retention clock falls back to now.
+func (t Ticket) FinishAt(ctx context.Context, store *host.Store, failed bool, started, finished time.Time) error {
 	return t.transition(ctx, store, queue.Running, func(_ *os.Root, r *record) error {
-		if at.IsZero() || at.After(time.Now()) {
-			at = time.Now()
+		r.StartedAt, r.FinishedAt = started.UTC(), finished.UTC()
+		r.End = r.FinishedAt
+		if now := time.Now().UTC(); r.End.IsZero() || r.End.After(now) {
+			r.End = now
 		}
-		r.End = at.UTC()
 		r.Failed = failed
 		return nil
 	})

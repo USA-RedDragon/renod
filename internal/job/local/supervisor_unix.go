@@ -92,10 +92,10 @@ func Supervise(args []string) error {
 	// Losing the parent after claim must not cancel execution.
 	_, _ = notify.Write([]byte{1})
 	_ = notify.Close()
-	worker := Worker{Command: run.Command, Env: run.Env, Config: run.Config, Platform: run.Platform}
-	err = worker.Execute(filepath.Join(dir, ticket.Dir()), run.Repository, run.Credential, run.Deadline)
+	worker := process{Worker: Worker{Command: run.Command, Env: run.Env, Config: run.Config, Platform: run.Platform}}
+	err = worker.execute(filepath.Join(dir, ticket.Dir()), run.Repository, run.Credential, run.Deadline)
 	if errors.Is(err, ErrUncertain) {
 		return err
 	}
-	return ticket.Finish(context.Background(), store, err != nil)
+	return ticket.FinishAt(context.Background(), store, err != nil, worker.started, worker.finished)
 }
