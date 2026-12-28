@@ -95,6 +95,11 @@ func (q *jobQueue) useHost(store *host.Store, jobs config.Jobs, p *provider, m *
 		}
 		backend, check = containers, containers.Check
 	} else {
+		if spec.RetryOnRateLimit {
+			if err := local.CheckNode(); err != nil {
+				return fmt.Errorf("jobs.retry-on-rate-limit: %w", err)
+			}
+		}
 		backend = runner.New(store, spec, p.issuer, local.Launch(jobs.StateDir))
 	}
 	q.Controller = job.NewWithValidation(backend, p.issuer, jobs.Concurrency, m, p.valid)
