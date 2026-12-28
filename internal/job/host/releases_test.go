@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/vcs"
 )
 
 const (

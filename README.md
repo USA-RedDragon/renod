@@ -1,4 +1,4 @@
-# renovate-server
+# renod
 
 [![coverage](https://raw.githubusercontent.com/USA-RedDragon/renovate-server/main/.github/badges/coverage.svg)](https://github.com/USA-RedDragon/renovate-server/actions)
 
@@ -18,11 +18,11 @@ The leader watches for changes to managed Jobs, including runs queued by another
 
 Run two replicas behind a Service. Use a Deployment with `strategy.type: RollingUpdate`, `maxUnavailable: 0`, `maxSurge: 1` and `terminationGracePeriodSeconds: 45` on the pod. Probe `/healthz` for liveness and `/readyz` for readiness.
 
-Every replica accepts webhooks. Only the holder of the `renovate-server` Lease in the Jobs namespace starts and settles Jobs and runs scheduled sweeps. The server creates the Lease automatically. `renovate_server_leader` is 1 on the leader; other replicas report zero for the leader, queued and running gauges. On loss of leadership the replica stops its workers and rejoins the election without interrupting webhooks.
+Every replica accepts webhooks. Only the holder of the `renod` Lease in the Jobs namespace starts and settles Jobs and runs scheduled sweeps. The server creates the Lease automatically. `renod_leader` is 1 on the leader; other replicas report zero for the leader, queued and running gauges. On loss of leadership the replica stops its workers and rejoins the election without interrupting webhooks.
 
 On SIGTERM the pod fails readiness, keeps serving for five seconds while routes change, then allows ten seconds for open requests to finish. No `preStop` hook is needed. In parallel, the leader stops both workers before releasing the Lease. After a crash, a standby waits for the last advertised Lease duration (six seconds) and its next election retry. A restarted server container can reclaim its own Lease immediately if `POD_UID` is set from `metadata.uid` through the downward API. Set it only on a single server container running one server process per Pod. Without it, each process uses a random identity.
 
-A second Lease, `renovate-server-start`, records the one Job whose start may still be in flight. Before reusing its slot, the server checks whether that Job started or changes its resource version so that a delayed start cannot succeed. Leave both Leases in place while replicas are running.
+A second Lease, `renod-start`, records the one Job whose start may still be in flight. Before reusing its slot, the server checks whether that Job started or changes its resource version so that a delayed start cannot succeed. Leave both Leases in place while replicas are running.
 
 ## Gitea and Forgejo
 
@@ -83,27 +83,27 @@ The example sets `RENOVATE_EXIT_CODE_FOR_ERRORS` to `"true"` on the worker. With
 
 With the default `backoffLimit: 0`, a nonzero worker exit makes the Job a failed run. Onboarding, disabled, empty and forbidden results still map to exit 0 unless Renovate separately reports an error. Lookup warnings and nonfatal artifact warnings alone do not change the exit status. An inaccessible repository reported as `not-found` already fails with exit 1 because Renovate logs it at error level.
 
-The example's worker wrapper translates exit 4 to exit 75 only when Renovate's private JSON log also confirms `rate-limit-exceeded` for that repository. It passes other exits and the normal stdout/stderr logs through; it does not depend on a log collector. The Job opts in with `renovate-server/retry-on-rate-limit: "true"` and a single `FailJob` rule for exit 75 of the `renovate` container. The server checks that rule and the Job's `PodFailurePolicy` failure reason; it does not read Pods or logs. The example needs Kubernetes with `podFailurePolicy` enabled (beta from 1.26, stable from 1.31), and requires `restartPolicy: Never`, the server's default. The wrapper uses Node from the pinned Renovate image and retains that image's entrypoint.
+The example's worker wrapper translates exit 4 to exit 75 only when Renovate's private JSON log also confirms `rate-limit-exceeded` for that repository. It passes other exits and the normal stdout/stderr logs through; it does not depend on a log collector. The Job opts in with `renod/retry-on-rate-limit: "true"` and a single `FailJob` rule for exit 75 of the `renovate` container. The server checks that rule and the Job's `PodFailurePolicy` failure reason; it does not read Pods or logs. The example needs Kubernetes with `podFailurePolicy` enabled (beta from 1.26, stable from 1.31), and requires `restartPolicy: Never`, the server's default. The wrapper uses Node from the pinned Renovate image and retains that image's entrypoint.
 
 Each rate-limited attempt counts as a failure. A suspended retry Job stores its earliest start time and attempt number, so replacing the server or leader does not reset the delay or consume a worker slot. The first retry waits five minutes plus up to one minute of jitter; the second waits ten minutes plus jitter. After two retries the next sweep can try again. Renovate's result does not report GitHub's `Retry-After`. A newer webhook or manual request takes over the waiting retry and can start without its delay. Cooling retries are not counted in the queued Jobs gauge, and their queue wait starts when the cooldown ends.
 
-The server does not add the exit-code variable, wrapper, opt-in annotation or policy to existing templates. It writes the reserved `renovate-server/not-before` and `renovate-server/retry-count` annotations only to delayed retry Jobs. For failure reporting without automatic retries, keep `RENOVATE_EXIT_CODE_FOR_ERRORS` and use the original command, without the wrapper, retry annotation or exit-75 policy. Leave the variable off to retain Renovate's original exit behavior. A custom worker command must preserve Renovate's exit status and must not use exit 75 with the retry policy unless that exit means a confirmed rate-limit abort.
+The server does not add the exit-code variable, wrapper, opt-in annotation or policy to existing templates. It writes the reserved `renod/not-before` and `renod/retry-count` annotations only to delayed retry Jobs. For failure reporting without automatic retries, keep `RENOVATE_EXIT_CODE_FOR_ERRORS` and use the original command, without the wrapper, retry annotation or exit-75 policy. Leave the variable off to retain Renovate's original exit behavior. A custom worker command must preserve Renovate's exit status and must not use exit 75 with the retry policy unless that exit means a confirmed rate-limit abort.
 
 If GitHub is unavailable, the server keeps the Secret and retries revocation once a minute until the token expires. A requested rerun can start in the meantime. The server enables `ttlSecondsAfterFinished` only after deleting the Secret and queueing any requested rerun. Kubernetes measures the TTL from the time the Job finished. The default of 0 keeps no finished Jobs, so collect the pod logs elsewhere, or set a number of seconds in the manifest to keep them longer.
 
-The `renovate-server-revocations` Secret holds unused tokens that the server could not revoke. The leader checks it on election and every 15 seconds. If a replica cannot record a failed revocation because the Secret is damaged or full, it pauses new runs until it can save or revoke the token. Repair a damaged Secret without discarding live entries. Delete it only while the server is stopped and the record is empty or **every entry** is over an hour old. The age of the Secret itself does not tell you when a token was added.
+The `renod-revocations` Secret holds unused tokens that the server could not revoke. The leader checks it on election and every 15 seconds. If a replica cannot record a failed revocation because the Secret is damaged or full, it pauses new runs until it can save or revoke the token. Repair a damaged Secret without discarding live entries. Delete it only while the server is stopped and the record is empty or **every entry** is over an hour old. The age of the Secret itself does not tell you when a token was added.
 
 ## Queue identity and migration
 
-Use one provider, endpoint and bot account per namespace. The server records that identity in the immutable `renovate-server-provider` Secret. It contains no credentials. Rotating the same account’s key or token does not change its identity. The server stays unready and rejects webhooks while it retries temporary Kubernetes errors. A mismatched identity stops startup.
+Use one provider, endpoint and bot account per namespace. The server records that identity in the immutable `renod-provider` Secret. It contains no credentials. Rotating the same account’s key or token does not change its identity. The server stays unready and rejects webhooks while it retries temporary Kubernetes errors. A mismatched identity stops startup.
 
 For the first upgrade, keep the original GitHub App ID and API endpoint on every replica. Only GitHub can adopt unlabelled Jobs and Secrets from the previous release. Those records do not identify their App ID; check your settings before the upgrade. Do not roll a GitHub-only binary into a namespace used by another provider.
 
 Prefer a fresh namespace when changing App, account or endpoint. To reuse one:
 
 1. Disable incoming webhooks, manual requests and scheduled runs. Leave the old server running until all waiting runs, active runs, reruns and credential cleanup finish. Remove any retained, settled Job history before switching.
-2. Check that `renovate-server-revocations` is absent or its `pending.json` is `[]`. Do not print the record: it may contain live tokens. Stop all replicas, then recheck the queue and record. If there is still work, restart the old server to finish it.
-3. Delete the empty revocation Secret if present, then delete `renovate-server-provider`. Draining alone does not remove the binding.
+2. Check that `renod-revocations` is absent or its `pending.json` is `[]`. Do not print the record: it may contain live tokens. Stop all replicas, then recheck the queue and record. If there is still work, restart the old server to finish it.
+3. Delete the empty revocation Secret if present, then delete `renod-provider`. Draining alone does not remove the binding.
 4. Start the new server, check readiness, then enable its webhooks and schedule. For mirrored repositories, enable writes on only one forge.
 
 ## Permissions
@@ -115,7 +115,7 @@ The server reads token Secrets by name to revoke tokens even after a restart. Th
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: renovate-server
+  name: renod
 rules:
   - apiGroups: [coordination.k8s.io]
     resources: [leases]
@@ -129,12 +129,12 @@ rules:
 ```
 <!-- /docgen:code -->
 
-The server needs the verbs shown above. The `run` command needs `list`, `create` and `patch` on Jobs and `get` on `renovate-server-provider`. Run the server first. Only GitHub can initialize an unbound namespace from `run`; that also needs `get` on `renovate-server-revocations` and `create` on Secrets. Prefer a pre-bound namespace to granting the CLI those additional permissions.
+The server needs the verbs shown above. The `run` command needs `list`, `create` and `patch` on Jobs and `get` on `renod-provider`. Run the server first. Only GitHub can initialize an unbound namespace from `run`; that also needs `get` on `renod-revocations` and `create` on Secrets. Prefer a pre-bound namespace to granting the CLI those additional permissions.
 
 ## Manual runs
 
 ```sh
-renovate-server run example-org/app
+renod run example-org/app
 ```
 
 This queues a run without taking leadership or requesting a token. It does not wait for a server to be running. Use the same configuration as the server: run it in the server's container for Kubernetes, or as the same user on the same host for local and Docker runs. GitHub manual requests do not apply repository globs. Gitea, Forgejo and GitLab enforce the allowlist. The server verifies the worker’s access before starting the run. For both host runners, start the server once before using `run`: a manual client can join an existing queue, not initialize one.
@@ -148,7 +148,7 @@ Install Renovate and its tools on the host. Keep your provider settings, restric
 ```yaml
 jobs:
   runner: local
-  state-dir: /home/demo/.local/state/renovate-server
+  state-dir: /home/demo/.local/state/renod
   command: [/usr/local/bin/renovate]
   env: {RENOVATE_DRY_RUN: full}
   retention: 10m
@@ -173,7 +173,7 @@ Add this `jobs` section to your GitHub App and repository settings. Replace the 
 ```yaml
 jobs:
   runner: docker
-  state-dir: /srv/renovate-server
+  state-dir: /srv/renod
   docker:
     socket: /var/run/docker.sock
     image: ghcr.io/renovatebot/renovate@sha256:4e435675102f4823a918e08d90593acc6fe8fddd83a3d636d44dfec450727c47

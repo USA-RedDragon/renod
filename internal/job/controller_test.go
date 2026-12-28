@@ -4,9 +4,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job"
-	"github.com/USA-RedDragon/renovate-server/internal/metrics"
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/job"
+	"github.com/USA-RedDragon/renod/internal/metrics"
+	"github.com/USA-RedDragon/renod/internal/queue"
 	"github.com/prometheus/client_golang/prometheus"
 )
 

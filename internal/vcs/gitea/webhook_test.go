@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/vcstest"
+	"github.com/USA-RedDragon/renod/internal/vcs/vcstest"
 )
 
 const (

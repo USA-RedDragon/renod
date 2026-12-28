@@ -1,5 +1,5 @@
 // Package github is a client for the parts of the GitHub App API that
-// renovate-server uses.
+// renod uses.
 package github
 
 import (
@@ -24,7 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/vcs"
 )
 
 var (
@@ -205,7 +205,7 @@ func newRequest(ctx context.Context, method, target, token string, body io.Reade
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("User-Agent", "renovate-server")
+	req.Header.Set("User-Agent", "renod")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	return req, nil
 }

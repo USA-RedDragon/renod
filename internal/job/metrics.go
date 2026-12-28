@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/vcs"
 	"github.com/prometheus/client_golang/prometheus"
 )
 

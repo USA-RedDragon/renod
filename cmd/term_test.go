@@ -9,12 +9,12 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/cmd"
-	"github.com/USA-RedDragon/renovate-server/internal/job"
-	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes/leader"
-	"github.com/USA-RedDragon/renovate-server/internal/metrics"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/github"
+	"github.com/USA-RedDragon/renod/cmd"
+	"github.com/USA-RedDragon/renod/internal/job"
+	"github.com/USA-RedDragon/renod/internal/job/kubernetes/leader"
+	"github.com/USA-RedDragon/renod/internal/metrics"
+	"github.com/USA-RedDragon/renod/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/vcs/github"
 	"github.com/prometheus/client_golang/prometheus"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -76,7 +76,7 @@ func TestObservedSuccessorJoinsTermWorkers(t *testing.T) {
 				})
 				synctest.Wait()
 				leases := client.CoordinationV1().Leases(failoverNS)
-				lease, err := leases.Get(ctx, "renovate-server", metav1.GetOptions{})
+				lease, err := leases.Get(ctx, "renod", metav1.GetOptions{})
 				if err != nil {
 					t.Fatal(err)
 				}

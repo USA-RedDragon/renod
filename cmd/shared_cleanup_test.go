@@ -10,16 +10,16 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/filter"
-	"github.com/USA-RedDragon/renovate-server/internal/job"
-	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
-	"github.com/USA-RedDragon/renovate-server/internal/metrics"
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/forgeapi"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/forgejo"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/gitea"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/gitlab"
+	"github.com/USA-RedDragon/renod/internal/filter"
+	"github.com/USA-RedDragon/renod/internal/job"
+	"github.com/USA-RedDragon/renod/internal/job/kubernetes"
+	"github.com/USA-RedDragon/renod/internal/metrics"
+	"github.com/USA-RedDragon/renod/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/vcs/forgeapi"
+	"github.com/USA-RedDragon/renod/internal/vcs/forgejo"
+	"github.com/USA-RedDragon/renod/internal/vcs/gitea"
+	"github.com/USA-RedDragon/renod/internal/vcs/gitlab"
 	"github.com/prometheus/client_golang/prometheus"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -174,7 +174,7 @@ func exerciseSharedCleanup(t *testing.T, repos []string, platform vcs.Platform, 
 		t.Fatal(err)
 	}
 	remaining, err := secrets.List(ctx, metav1.ListOptions{})
-	if err != nil || len(remaining.Items) != 1 || remaining.Items[0].Name != "renovate-server-provider" {
+	if err != nil || len(remaining.Items) != 1 || remaining.Items[0].Name != "renod-provider" {
 		t.Fatal("expected only the binding Secret after parallel cleanup")
 	}
 	if cred, err := client.Acquire(ctx, repos[0]); err != nil || cred != (vcs.Credential{Value: shared}) {

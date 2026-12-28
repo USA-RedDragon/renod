@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job/host/runner"
+	"github.com/USA-RedDragon/renod/internal/job/host/runner"
 )
 
 func (q *Runner) confirmRemoved(ctx context.Context, t runner.Ticket, id string) error {

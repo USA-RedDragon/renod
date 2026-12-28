@@ -7,8 +7,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes/leader"
-	"github.com/USA-RedDragon/renovate-server/internal/metrics"
+	"github.com/USA-RedDragon/renod/internal/job/kubernetes/leader"
+	"github.com/USA-RedDragon/renod/internal/metrics"
 	"github.com/prometheus/client_golang/prometheus"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -23,7 +23,7 @@ func TestMixedLeaseDurations(t *testing.T) {
 		duration := int32(15)
 		stamp := metav1.NewMicroTime(time.Now().Add(-time.Hour))
 		client := fake.NewClientset(&coordinationv1.Lease{
-			ObjectMeta: metav1.ObjectMeta{Name: "renovate-server", Namespace: namespace},
+			ObjectMeta: metav1.ObjectMeta{Name: "renod", Namespace: namespace},
 			Spec:       coordinationv1.LeaseSpec{HolderIdentity: &previous, LeaseDurationSeconds: &duration, RenewTime: &stamp},
 		})
 		ctx, cancel := context.WithCancel(t.Context())
@@ -36,7 +36,7 @@ func TestMixedLeaseDurations(t *testing.T) {
 		}
 		time.Sleep(4 * time.Second)
 		synctest.Wait()
-		lease, err := client.CoordinationV1().Leases(namespace).Get(ctx, "renovate-server", metav1.GetOptions{})
+		lease, err := client.CoordinationV1().Leases(namespace).Get(ctx, "renod", metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -58,7 +58,7 @@ func TestRestartReclaimsOnlyItsPodLease(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			duration := int32(15)
 			client := fake.NewClientset(&coordinationv1.Lease{
-				ObjectMeta: metav1.ObjectMeta{Name: "renovate-server", Namespace: namespace},
+				ObjectMeta: metav1.ObjectMeta{Name: "renod", Namespace: namespace},
 				Spec:       coordinationv1.LeaseSpec{HolderIdentity: &previous, LeaseDurationSeconds: &duration},
 			})
 			ctx, cancel := context.WithCancel(t.Context())

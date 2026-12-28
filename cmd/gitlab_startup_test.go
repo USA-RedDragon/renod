@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/config"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/gitlab"
+	"github.com/USA-RedDragon/renod/internal/config"
+	"github.com/USA-RedDragon/renod/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/vcs/gitlab"
 )
 
 func TestGitLabStartupWaitsForIdentity(t *testing.T) {
@@ -50,7 +50,7 @@ func TestGitLabStartupWaitsForIdentity(t *testing.T) {
 			}
 			kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
-				case strings.HasSuffix(r.URL.Path, "/secrets/renovate-server-provider"):
+				case strings.HasSuffix(r.URL.Path, "/secrets/renod-provider"):
 					if identified.Load() == 0 {
 						t.Error("queue binding attempted before GitLab identity was available")
 					}

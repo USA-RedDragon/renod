@@ -4,7 +4,7 @@ import (
 	"hash/fnv"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/queue"
 )
 
 // NextRetry returns the durable eligibility time of the next automatic attempt.

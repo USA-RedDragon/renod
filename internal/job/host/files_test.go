@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job/host"
+	"github.com/USA-RedDragon/renod/internal/job/host"
 )
 
 const record = "repos/example.json"

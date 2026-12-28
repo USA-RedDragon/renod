@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job/host"
-	"github.com/USA-RedDragon/renovate-server/internal/metrics"
+	"github.com/USA-RedDragon/renod/internal/job/host"
+	"github.com/USA-RedDragon/renod/internal/metrics"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )

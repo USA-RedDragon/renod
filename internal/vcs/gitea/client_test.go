@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/filter"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/forgeapi"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/gitea"
+	"github.com/USA-RedDragon/renod/internal/filter"
+	"github.com/USA-RedDragon/renod/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/vcs/forgeapi"
+	"github.com/USA-RedDragon/renod/internal/vcs/gitea"
 )
 
 const (

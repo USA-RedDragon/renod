@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job"
-	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/job"
+	"github.com/USA-RedDragon/renod/internal/job/kubernetes"
+	"github.com/USA-RedDragon/renod/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/vcs"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -36,9 +36,9 @@ func TestStartPatchDeadline(t *testing.T) {
 		body := `{}`
 		switch req.Method {
 		case http.MethodGet:
-			body = `{"items":[{"metadata":{"name":"example","annotations":{"renovate-server/repository":"example-org/app"}},"spec":{"suspend":true}}]}`
+			body = `{"items":[{"metadata":{"name":"example","annotations":{"renod/repository":"example-org/app"}},"spec":{"suspend":true}}]}`
 			if strings.Contains(req.URL.Path, "/leases/") {
-				body = `{"metadata":{"name":"renovate-server-start","resourceVersion":"1"}}`
+				body = `{"metadata":{"name":"renod-start","resourceVersion":"1"}}`
 			}
 		case http.MethodPatch:
 			patched = true
@@ -118,7 +118,7 @@ func (e *env) seedPreviousToken() {
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            job.Name,
 			ResourceVersion: "1",
-			Labels:          map[string]string{"app.kubernetes.io/managed-by": "renovate-server"},
+			Labels:          map[string]string{"app.kubernetes.io/managed-by": "renod"},
 			OwnerReferences: []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: job.Name, UID: job.UID}},
 		},
 		Data: map[string][]byte{"token": []byte(previousToken)},
@@ -155,7 +155,7 @@ func TestPromotedStartMetric(t *testing.T) {
 	e.enqueue(recoveryRepo, queue.TriggerSchedule, queue.Queued)
 	job := e.jobs(recoveryRepo)[0]
 	e.client.PrependReactor("patch", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
-		job.Annotations["renovate-server/trigger"] = string(queue.TriggerManual)
+		job.Annotations["renod/trigger"] = string(queue.TriggerManual)
 		if err := e.client.Tracker().Update(a.GetResource(), &job, namespace); err != nil {
 			t.Fatal(err)
 		}

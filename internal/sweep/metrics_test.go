@@ -9,10 +9,10 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/filter"
-	"github.com/USA-RedDragon/renovate-server/internal/metrics"
-	"github.com/USA-RedDragon/renovate-server/internal/sweep"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/filter"
+	"github.com/USA-RedDragon/renod/internal/metrics"
+	"github.com/USA-RedDragon/renod/internal/sweep"
+	"github.com/USA-RedDragon/renod/internal/vcs"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
@@ -34,7 +34,7 @@ func TestSweepDuration(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, family := range families {
-			if family.GetName() == "renovate_server_sweep_duration_seconds" {
+			if family.GetName() == "renod_sweep_duration_seconds" {
 				duration := family.GetMetric()[0].GetHistogram()
 				if duration.GetSampleCount() != 1 || duration.GetSampleSum() != 4 {
 					t.Fatalf("failed sweep duration = %v, want one 4-second observation", duration)
@@ -55,7 +55,7 @@ func TestLastSuccessfulSweep(t *testing.T) {
 		if err := s.Sweep(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		const name = "renovate_server_last_successful_sweep_timestamp_seconds"
+		const name = "renod_last_successful_sweep_timestamp_seconds"
 		want := fmt.Sprintf("# HELP %[1]s Unix timestamp of this replica's last successful sweep, or zero before its first success.\n# TYPE %[1]s gauge\n%[1]s %d\n", name, time.Now().Unix())
 		time.Sleep(time.Hour)
 		l.err = errors.New("list failure")

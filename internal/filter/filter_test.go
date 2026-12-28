@@ -3,8 +3,8 @@ package filter_test
 import (
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/filter"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/filter"
+	"github.com/USA-RedDragon/renod/internal/vcs"
 )
 
 const app = "example-org/app"

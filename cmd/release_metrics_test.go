@@ -10,10 +10,10 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
-	"github.com/USA-RedDragon/renovate-server/internal/metrics"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/github"
+	"github.com/USA-RedDragon/renod/internal/job/kubernetes"
+	"github.com/USA-RedDragon/renod/internal/metrics"
+	"github.com/USA-RedDragon/renod/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/vcs/github"
 	"github.com/prometheus/client_golang/prometheus"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	releaseRecordName = "renovate-server-revocations"
+	releaseRecordName = "renod-revocations"
 	tokenMetricsNS    = "example-org"
 )
 
@@ -153,7 +153,7 @@ func checkPendingRevocations(t *testing.T, reg *prometheus.Registry, want float6
 		t.Fatal(err)
 	}
 	for _, family := range families {
-		if family.GetName() == "renovate_server_transient_credential_releases_pending" {
+		if family.GetName() == "renod_transient_credential_releases_pending" {
 			if got := family.GetMetric()[0].GetGauge().GetValue(); got != want {
 				t.Errorf("pending transient token releases = %v, want %v", got, want)
 			}

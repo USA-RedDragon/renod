@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/job/kubernetes"
+	"github.com/USA-RedDragon/renod/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/vcs"
 	corev1 "k8s.io/api/core/v1"
 )
 

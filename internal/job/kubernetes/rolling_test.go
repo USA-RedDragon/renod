@@ -5,10 +5,10 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job"
-	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/job"
+	"github.com/USA-RedDragon/renod/internal/job/kubernetes"
+	"github.com/USA-RedDragon/renod/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/vcs"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -19,7 +19,7 @@ import (
 const (
 	rollingRepo      = "Example-Org/App"
 	rollingExpiry    = "2100-01-01T00:00:00Z"
-	rollingManagedBy = "renovate-server"
+	rollingManagedBy = "renod"
 )
 
 func (e *env) upgrade() *kubernetes.Runner {
@@ -35,7 +35,7 @@ func (e *env) upgrade() *kubernetes.Runner {
 
 func (e *env) checkRollingLabels(labels map[string]string, want vcs.Binding) {
 	e.t.Helper()
-	if labels[instanceKey] != want.Instance || labels["renovate-server/principal"] != want.Principal || labels["app.kubernetes.io/managed-by"] != rollingManagedBy {
+	if labels[instanceKey] != want.Instance || labels["renod/principal"] != want.Principal || labels["app.kubernetes.io/managed-by"] != rollingManagedBy {
 		e.t.Fatalf("unexpected provider labels: %v", labels)
 	}
 }
@@ -54,7 +54,7 @@ func (e *env) checkRollingRun(repo string, wantJob, wantToken vcs.Binding) batch
 	e.checkRollingLabels(j.Labels, wantJob)
 	e.checkRollingLabels(j.Spec.Template.Labels, wantJob)
 	e.checkRollingLabels(s.Labels, wantToken)
-	if len(s.OwnerReferences) != 1 || s.OwnerReferences[0].UID != j.UID || s.OwnerReferences[0].Name != j.Name || string(s.Data["token"]) != "token-of-"+repo || s.Annotations["renovate-server/token-expires-by"] == "" {
+	if len(s.OwnerReferences) != 1 || s.OwnerReferences[0].UID != j.UID || s.OwnerReferences[0].Name != j.Name || string(s.Data["token"]) != "token-of-"+repo || s.Annotations["renod/token-expires-by"] == "" {
 		e.t.Fatalf("incorrect token Secret for %s", repo)
 	}
 	return j
@@ -77,7 +77,7 @@ func (e *env) rollback(j batchv1.Job) {
 	if _, err := secrets.Update(ctx, s, metav1.UpdateOptions{}); err != nil {
 		e.t.Fatal(err)
 	}
-	data := []byte(fmt.Sprintf(`{"metadata":{"resourceVersion":%q,"annotations":{"renovate-server/rerun":"manual"}}}`, j.ResourceVersion))
+	data := []byte(fmt.Sprintf(`{"metadata":{"resourceVersion":%q,"annotations":{"renod/rerun":"manual"}}}`, j.ResourceVersion))
 	if _, err := e.client.BatchV1().Jobs(namespace).Patch(ctx, j.Name, types.MergePatchType, data, metav1.PatchOptions{}); err != nil {
 		e.t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func rollingUpgrade(t *testing.T, withCursor bool) {
 	e.enqueue(rollingRepo, queue.TriggerSchedule, queue.Queued)
 	e.reconcile()
 	first := e.checkRollingRun(rollingRepo, vcs.Binding{}, vcs.Binding{})
-	if first.Name != "renovate-app-d57ebb97bf284a5c" || first.Labels["renovate-server/repository-hash"] != "43d2e89d95079f38" {
+	if first.Name != "renovate-app-d57ebb97bf284a5c" || first.Labels["renod/repository-hash"] != "43d2e89d95079f38" {
 		t.Fatal("legacy queue identity changed")
 	}
 	if err := e.runner.UpdateReleases(ctx, []vcs.Credential{old}, nil); err != nil {
@@ -156,8 +156,8 @@ func rollingUpgrade(t *testing.T, withCursor bool) {
 	}
 	if withCursor {
 		*cursor.Spec.LeaseTransitions = 3
-		cursor.Annotations["renovate-server/pending-job"] = waiting.Name
-		cursor.Annotations["renovate-server/pending-uid"] = string(waiting.UID)
+		cursor.Annotations["renod/pending-job"] = waiting.Name
+		cursor.Annotations["renod/pending-uid"] = string(waiting.UID)
 		if _, err = leases.Update(ctx, cursor, metav1.UpdateOptions{}); err != nil {
 			t.Fatal(err)
 		}

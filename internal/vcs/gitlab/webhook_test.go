@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/gitlab"
+	"github.com/USA-RedDragon/renod/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/vcs/gitlab"
 )
 
 const (

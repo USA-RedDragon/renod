@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job/host/runner"
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/job/host/runner"
+	"github.com/USA-RedDragon/renod/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/vcs"
 )
 
 func TestExternalClaim(t *testing.T) {

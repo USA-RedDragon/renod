@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/vcs"
 )
 
 // Request pairs a provider's headers with the exact bytes it signed.

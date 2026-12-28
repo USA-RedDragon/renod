@@ -4,7 +4,7 @@ package filter
 import (
 	"path"
 
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/vcs"
 )
 
 // Filter selects repositories by name and state.

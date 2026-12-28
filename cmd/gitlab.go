@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/config"
-	"github.com/USA-RedDragon/renovate-server/internal/filter"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/gitlab"
+	"github.com/USA-RedDragon/renod/internal/config"
+	"github.com/USA-RedDragon/renod/internal/filter"
+	"github.com/USA-RedDragon/renod/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/vcs/gitlab"
 )
 
 const gitLabDeliveryTimeout = 6 * time.Second

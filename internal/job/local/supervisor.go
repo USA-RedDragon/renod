@@ -5,7 +5,7 @@ import (
 	"context"
 	"os"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job/host/runner"
+	"github.com/USA-RedDragon/renod/internal/job/host/runner"
 )
 
 // Supervisor is the private re-exec entry point. It never loads server config.

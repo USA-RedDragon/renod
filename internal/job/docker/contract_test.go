@@ -18,13 +18,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/config"
-	"github.com/USA-RedDragon/renovate-server/internal/job"
-	"github.com/USA-RedDragon/renovate-server/internal/job/docker"
-	"github.com/USA-RedDragon/renovate-server/internal/job/host"
-	"github.com/USA-RedDragon/renovate-server/internal/job/host/runner"
-	"github.com/USA-RedDragon/renovate-server/internal/job/runnertest"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/config"
+	"github.com/USA-RedDragon/renod/internal/job"
+	"github.com/USA-RedDragon/renod/internal/job/docker"
+	"github.com/USA-RedDragon/renod/internal/job/host"
+	"github.com/USA-RedDragon/renod/internal/job/host/runner"
+	"github.com/USA-RedDragon/renod/internal/job/runnertest"
+	"github.com/USA-RedDragon/renod/internal/vcs"
 )
 
 func TestContract(t *testing.T) {
@@ -100,7 +100,7 @@ func (f *fixture) HoldStart(entered chan<- struct{}, resume <-chan struct{}) {
 }
 
 const (
-	runLabel    = "renovate-server.run"
+	runLabel    = "renod.run"
 	startAction = "start"
 	killAction  = "kill"
 )

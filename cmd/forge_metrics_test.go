@@ -5,9 +5,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/cmd"
-	"github.com/USA-RedDragon/renovate-server/internal/config"
-	"github.com/USA-RedDragon/renovate-server/internal/metrics"
+	"github.com/USA-RedDragon/renod/cmd"
+	"github.com/USA-RedDragon/renod/internal/config"
+	"github.com/USA-RedDragon/renod/internal/metrics"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )

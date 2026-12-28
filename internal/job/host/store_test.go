@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job/host"
+	"github.com/USA-RedDragon/renod/internal/job/host"
 	"golang.org/x/sys/unix"
 )
 

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/vcs"
 )
 
 var errUnsupportedWorker = errors.New("local workers require Linux or macOS")

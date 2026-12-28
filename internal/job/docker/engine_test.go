@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job/docker"
+	"github.com/USA-RedDragon/renod/internal/job/docker"
 )
 
 func wireEngine(t *testing.T, handler http.HandlerFunc) *docker.Engine {

@@ -1,7 +1,7 @@
 // Package gitea selects the native Gitea protocol.
 package gitea
 
-import "github.com/USA-RedDragon/renovate-server/internal/vcs/forgeapi"
+import "github.com/USA-RedDragon/renod/internal/vcs/forgeapi"
 
 // Protocol uses Gitea headers rather than compatibility aliases.
 func Protocol() forgeapi.Protocol {

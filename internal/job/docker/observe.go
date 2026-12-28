@@ -8,10 +8,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job"
-	"github.com/USA-RedDragon/renovate-server/internal/job/host"
-	"github.com/USA-RedDragon/renovate-server/internal/job/host/runner"
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/job"
+	"github.com/USA-RedDragon/renod/internal/job/host"
+	"github.com/USA-RedDragon/renod/internal/job/host/runner"
+	"github.com/USA-RedDragon/renod/internal/queue"
 )
 
 func (q *Runner) filter() string { return installationLabel + "=" + q.store.ID() }

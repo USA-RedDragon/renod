@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job"
-	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/job"
+	"github.com/USA-RedDragon/renod/internal/job/kubernetes"
+	"github.com/USA-RedDragon/renod/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/vcs"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -55,7 +55,7 @@ func TestGitLabNestedQueueBinding(t *testing.T) {
 	e := gitlabEnv(t)
 	e.enqueue(gitlabNested, queue.TriggerSchedule, queue.Queued)
 	ctx := t.Context()
-	const binding = "renovate-server-provider"
+	const binding = "renod-provider"
 	if err := e.client.CoreV1().Secrets(namespace).Delete(ctx, binding, metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}

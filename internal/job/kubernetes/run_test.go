@@ -9,9 +9,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job"
-	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/job"
+	"github.com/USA-RedDragon/renod/internal/job/kubernetes"
+	"github.com/USA-RedDragon/renod/internal/queue"
 	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
@@ -144,7 +144,7 @@ func TestBusyArrivalCannotPostponeCleanupRetry(t *testing.T) {
 		e.tokens.mu.Unlock()
 		e.manual("example-org/new-arrival", nil)
 		synctest.Wait()
-		const settled = "renovate-server/settled"
+		const settled = "renod/settled"
 		if e.jobs(finished)[0].Annotations[settled] != "cleanup-pending" {
 			t.Fatal("cleanup retried before its deadline")
 		}
@@ -180,7 +180,7 @@ func TestExternalJobChanges(t *testing.T) {
 		synctest.Wait()
 		e.finish(first, batchv1.JobComplete)
 		synctest.Wait()
-		if e.jobs(first)[0].Annotations["renovate-server/settled"] == "" || e.running(second) != 1 {
+		if e.jobs(first)[0].Annotations["renod/settled"] == "" || e.running(second) != 1 {
 			t.Fatal("completion did not settle and free the slot")
 		}
 		e.manual(third, nil)
@@ -208,7 +208,7 @@ func TestWatchTerm(t *testing.T) {
 		var stream *watch.RaceFreeFakeWatcher
 		e.client.PrependWatchReactor("jobs", func(a clienttesting.Action) (bool, watch.Interface, error) {
 			wa, ok := a.(clienttesting.WatchAction)
-			if !ok || wa.GetNamespace() != namespace || wa.GetWatchRestrictions().Labels.String() != "app.kubernetes.io/managed-by=renovate-server" {
+			if !ok || wa.GetNamespace() != namespace || wa.GetWatchRestrictions().Labels.String() != "app.kubernetes.io/managed-by=renod" {
 				t.Error("watch not scoped to managed Jobs")
 			}
 			stream = watch.NewRaceFreeFake()

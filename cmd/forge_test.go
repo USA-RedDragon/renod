@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/cmd"
-	"github.com/USA-RedDragon/renovate-server/internal/config"
+	"github.com/USA-RedDragon/renod/cmd"
+	"github.com/USA-RedDragon/renod/internal/config"
 )
 
 func TestForgeProvider(t *testing.T) {

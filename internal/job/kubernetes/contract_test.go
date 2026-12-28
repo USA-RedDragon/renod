@@ -3,7 +3,7 @@ package kubernetes_test
 import (
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job/runnertest"
+	"github.com/USA-RedDragon/renod/internal/job/runnertest"
 )
 
 func TestRunnerContract(t *testing.T) {

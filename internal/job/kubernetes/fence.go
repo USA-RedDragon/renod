@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job"
+	"github.com/USA-RedDragon/renod/internal/job"
 	batchv1 "k8s.io/api/batch/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -14,10 +14,10 @@ import (
 )
 
 const (
-	cursorName  = "renovate-server-start"
-	pendingName = "renovate-server/pending-job"
-	pendingUID  = "renovate-server/pending-uid"
-	electionUID = "renovate-server/election-uid"
+	cursorName  = "renod-start"
+	pendingName = "renod/pending-job"
+	pendingUID  = "renod/pending-uid"
+	electionUID = "renod/election-uid"
 )
 
 // BeginTerm invalidates the previous dispatch plan before this replica resumes reconciliation.

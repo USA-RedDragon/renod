@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/config"
+	"github.com/USA-RedDragon/renod/internal/config"
 )
 
 const (

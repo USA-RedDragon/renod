@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/queue"
 )
 
 func TestDecide(t *testing.T) {

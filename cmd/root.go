@@ -1,4 +1,4 @@
-// Package cmd holds the commands of renovate-server.
+// Package cmd holds the commands of renod.
 package cmd
 
 import (
@@ -16,16 +16,16 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/configulator/v2"
-	"github.com/USA-RedDragon/renovate-server/internal/config"
-	"github.com/USA-RedDragon/renovate-server/internal/job"
-	"github.com/USA-RedDragon/renovate-server/internal/job/host"
-	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
-	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes/leader"
-	"github.com/USA-RedDragon/renovate-server/internal/metrics"
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
-	"github.com/USA-RedDragon/renovate-server/internal/server"
-	"github.com/USA-RedDragon/renovate-server/internal/sweep"
-	"github.com/USA-RedDragon/renovate-server/internal/webhook"
+	"github.com/USA-RedDragon/renod/internal/config"
+	"github.com/USA-RedDragon/renod/internal/job"
+	"github.com/USA-RedDragon/renod/internal/job/host"
+	"github.com/USA-RedDragon/renod/internal/job/kubernetes"
+	"github.com/USA-RedDragon/renod/internal/job/kubernetes/leader"
+	"github.com/USA-RedDragon/renod/internal/metrics"
+	"github.com/USA-RedDragon/renod/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/server"
+	"github.com/USA-RedDragon/renod/internal/sweep"
+	"github.com/USA-RedDragon/renod/internal/webhook"
 	"github.com/lmittmann/tint"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
@@ -43,7 +43,7 @@ var errNoNamespace = errors.New("kubernetes.namespace is required outside a pod"
 // NewCommand returns the root command.
 func NewCommand(version, commit string) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:     "renovate-server",
+		Use:     "renod",
 		Short:   "Run Renovate for selected repositories in Kubernetes, in containers or locally",
 		Version: fmt.Sprintf("%s - %s", version, commit),
 		Annotations: map[string]string{
@@ -172,7 +172,7 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	slog.Info("renovate-server", "version", cmd.Annotations["version"], "commit", cmd.Annotations["commit"])
+	slog.Info("renod", "version", cmd.Annotations["version"], "commit", cmd.Annotations["commit"])
 
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))

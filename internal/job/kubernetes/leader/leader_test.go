@@ -8,8 +8,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes/leader"
-	"github.com/USA-RedDragon/renovate-server/internal/metrics"
+	"github.com/USA-RedDragon/renod/internal/job/kubernetes/leader"
+	"github.com/USA-RedDragon/renod/internal/metrics"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -22,7 +22,7 @@ const namespace = "renovate"
 
 func holder(t *testing.T, client *fake.Clientset) string {
 	t.Helper()
-	lease, err := client.CoordinationV1().Leases(namespace).Get(t.Context(), "renovate-server", metav1.GetOptions{})
+	lease, err := client.CoordinationV1().Leases(namespace).Get(t.Context(), "renod", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestObservedHandoverStopsWorkImmediately(t *testing.T) {
 		}
 		lastSweep := testutil.ToFloat64(m.LastSuccessfulSweep)
 		leases := client.CoordinationV1().Leases(namespace)
-		lease, err := leases.Get(ctx, "renovate-server", metav1.GetOptions{})
+		lease, err := leases.Get(ctx, "renod", metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}

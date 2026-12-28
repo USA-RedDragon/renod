@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	module   = "github.com/USA-RedDragon/renovate-server"
+	module   = "github.com/USA-RedDragon/renod"
 	internal = module + "/internal/"
 	vcs      = internal + "vcs"
 	job      = internal + "job"

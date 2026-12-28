@@ -1,4 +1,4 @@
-// Package config holds the configuration of renovate-server.
+// Package config holds the configuration of renod.
 package config
 
 //go:generate go tool configulator -type Config
@@ -29,7 +29,7 @@ const (
 	LogLevelError   LogLevel = "error"
 )
 
-// Config is the configuration of renovate-server.
+// Config is the configuration of renod.
 type Config struct {
 	LogLevel     LogLevel   `name:"log-level" description:"Logging level for the application. One of debug, info, warn, or error" default:"info"`
 	HTTP         HTTP       `name:"http" description:"HTTP server configuration"`

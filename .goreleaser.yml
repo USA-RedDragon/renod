@@ -1,20 +1,17 @@
 version: 2
 
-project_name: renovate-server
+project_name: renod
 
 release:
   extra_files:
     - glob: ./LICENSE
-  github:
-    owner: USA-RedDragon
-    name: renovate-server
 
 dockers:
   - image_templates:
-      - "ghcr.io/usa-reddragon/renovate-server:{{ .Tag }}-amd64"
-      - "ghcr.io/usa-reddragon/renovate-server:v{{ .Major }}-amd64"
-      - "ghcr.io/usa-reddragon/renovate-server:v{{ .Major }}.{{ .Minor }}-amd64"
-      - "ghcr.io/usa-reddragon/renovate-server:latest-amd64"
+      - "ghcr.io/usa-reddragon/renod:{{ .Tag }}-amd64"
+      - "ghcr.io/usa-reddragon/renod:v{{ .Major }}-amd64"
+      - "ghcr.io/usa-reddragon/renod:v{{ .Major }}.{{ .Minor }}-amd64"
+      - "ghcr.io/usa-reddragon/renod:latest-amd64"
     use: buildx
     dockerfile: Dockerfile
     goarch: amd64
@@ -25,14 +22,14 @@ dockers:
       - "--label=org.opencontainers.image.revision={{.FullCommit}}"
       - "--label=org.opencontainers.image.version={{.Version}}"
       - --label=org.opencontainers.image.licenses=MIT
-      - --label=org.opencontainers.image.url=https://github.com/USA-RedDragon/{{ .ProjectName }}
-      - --label=org.opencontainers.image.source=https://github.com/USA-RedDragon/{{ .ProjectName }}
+      - --label=org.opencontainers.image.url=https://github.com/USA-RedDragon/renovate-server
+      - --label=org.opencontainers.image.source=https://github.com/USA-RedDragon/renovate-server
       - "--platform=linux/amd64"
   - image_templates:
-      - "ghcr.io/usa-reddragon/renovate-server:{{ .Tag }}-arm64"
-      - "ghcr.io/usa-reddragon/renovate-server:v{{ .Major }}-arm64"
-      - "ghcr.io/usa-reddragon/renovate-server:v{{ .Major }}.{{ .Minor }}-arm64"
-      - "ghcr.io/usa-reddragon/renovate-server:latest-arm64"
+      - "ghcr.io/usa-reddragon/renod:{{ .Tag }}-arm64"
+      - "ghcr.io/usa-reddragon/renod:v{{ .Major }}-arm64"
+      - "ghcr.io/usa-reddragon/renod:v{{ .Major }}.{{ .Minor }}-arm64"
+      - "ghcr.io/usa-reddragon/renod:latest-arm64"
     use: buildx
     dockerfile: Dockerfile
     goarch: arm64
@@ -43,31 +40,31 @@ dockers:
       - "--label=org.opencontainers.image.revision={{.FullCommit}}"
       - "--label=org.opencontainers.image.version={{.Version}}"
       - --label=org.opencontainers.image.licenses=MIT
-      - --label=org.opencontainers.image.url=https://github.com/USA-RedDragon/{{ .ProjectName }}
-      - --label=org.opencontainers.image.source=https://github.com/USA-RedDragon/{{ .ProjectName }}
+      - --label=org.opencontainers.image.url=https://github.com/USA-RedDragon/renovate-server
+      - --label=org.opencontainers.image.source=https://github.com/USA-RedDragon/renovate-server
       - "--platform=linux/arm64"
 
 docker_manifests:
-  - name_template: "ghcr.io/usa-reddragon/renovate-server:{{ .Tag }}"
+  - name_template: "ghcr.io/usa-reddragon/renod:{{ .Tag }}"
     image_templates:
-      - "ghcr.io/usa-reddragon/renovate-server:{{ .Tag }}-amd64"
-      - "ghcr.io/usa-reddragon/renovate-server:{{ .Tag }}-arm64"
-  - name_template: "ghcr.io/usa-reddragon/renovate-server:v{{ .Major }}"
+      - "ghcr.io/usa-reddragon/renod:{{ .Tag }}-amd64"
+      - "ghcr.io/usa-reddragon/renod:{{ .Tag }}-arm64"
+  - name_template: "ghcr.io/usa-reddragon/renod:v{{ .Major }}"
     image_templates:
-      - "ghcr.io/usa-reddragon/renovate-server:v{{ .Major }}-amd64"
-      - "ghcr.io/usa-reddragon/renovate-server:v{{ .Major }}-arm64"
-  - name_template: "ghcr.io/usa-reddragon/renovate-server:v{{ .Major }}.{{ .Minor }}"
+      - "ghcr.io/usa-reddragon/renod:v{{ .Major }}-amd64"
+      - "ghcr.io/usa-reddragon/renod:v{{ .Major }}-arm64"
+  - name_template: "ghcr.io/usa-reddragon/renod:v{{ .Major }}.{{ .Minor }}"
     image_templates:
-      - "ghcr.io/usa-reddragon/renovate-server:v{{ .Major }}.{{ .Minor }}-amd64"
-      - "ghcr.io/usa-reddragon/renovate-server:v{{ .Major }}.{{ .Minor }}-arm64"
-  - name_template: "ghcr.io/usa-reddragon/renovate-server:latest"
+      - "ghcr.io/usa-reddragon/renod:v{{ .Major }}.{{ .Minor }}-amd64"
+      - "ghcr.io/usa-reddragon/renod:v{{ .Major }}.{{ .Minor }}-arm64"
+  - name_template: "ghcr.io/usa-reddragon/renod:latest"
     image_templates:
-      - "ghcr.io/usa-reddragon/renovate-server:latest-amd64"
-      - "ghcr.io/usa-reddragon/renovate-server:latest-arm64"
+      - "ghcr.io/usa-reddragon/renod:latest-amd64"
+      - "ghcr.io/usa-reddragon/renod:latest-arm64"
 
 builds:
   - main: .
-    binary: renovate-server
+    binary: renod
     goos:
       - linux
     goarch:

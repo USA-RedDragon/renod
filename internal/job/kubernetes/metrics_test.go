@@ -11,8 +11,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/vcs"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -23,10 +23,10 @@ import (
 
 const (
 	metricRepo      = "example-org/metrics"
-	runSeconds      = "renovate_server_run_duration_seconds"
-	waitSeconds     = "renovate_server_queue_wait_duration_seconds"
-	pendingReleases = "renovate_server_credential_releases_pending"
-	releaseFailures = "renovate_server_credential_release_failures_total"
+	runSeconds      = "renod_run_duration_seconds"
+	waitSeconds     = "renod_queue_wait_duration_seconds"
+	pendingReleases = "renod_credential_releases_pending"
+	releaseFailures = "renod_credential_release_failures_total"
 )
 
 func (e *env) assertMetric(name, want string) {
@@ -50,7 +50,7 @@ func (e *env) assertMetric(name, want string) {
 func TestConcurrencyLimitMetric(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 3)
-	e.assertMetric("renovate_server_concurrency_limit", "3")
+	e.assertMetric("renod_concurrency_limit", "3")
 }
 
 func TestQueueWaitMetric(t *testing.T) {

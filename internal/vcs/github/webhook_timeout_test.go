@@ -10,15 +10,15 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/filter"
-	"github.com/USA-RedDragon/renovate-server/internal/metrics"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/github"
+	"github.com/USA-RedDragon/renod/internal/filter"
+	"github.com/USA-RedDragon/renod/internal/metrics"
+	"github.com/USA-RedDragon/renod/internal/vcs/github"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
 const (
-	webhookDurationMetric   = "renovate_server_webhook_duration_seconds"
-	webhookRejectionsMetric = "renovate_server_webhook_rejections_total"
+	webhookDurationMetric   = "renod_webhook_duration_seconds"
+	webhookRejectionsMetric = "renod_webhook_rejections_total"
 	reasonTimeout           = "timeout"
 	reasonTooLarge          = "too_large"
 	reasonUnreadable        = "unreadable_body"

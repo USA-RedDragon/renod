@@ -3,8 +3,8 @@ package cmd
 import (
 	"fmt"
 
-	"github.com/USA-RedDragon/renovate-server/internal/metrics"
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/metrics"
+	"github.com/USA-RedDragon/renod/internal/queue"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/spf13/cobra"
 )

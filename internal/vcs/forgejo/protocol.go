@@ -1,7 +1,7 @@
 // Package forgejo selects the native Forgejo protocol.
 package forgejo
 
-import "github.com/USA-RedDragon/renovate-server/internal/vcs/forgeapi"
+import "github.com/USA-RedDragon/renod/internal/vcs/forgeapi"
 
 // Protocol uses Forgejo headers rather than compatibility aliases.
 func Protocol() forgeapi.Protocol {

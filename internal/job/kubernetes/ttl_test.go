@@ -3,7 +3,7 @@ package kubernetes_test
 import (
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/queue"
 )
 
 func TestFinishedJobsAreNotKeptByDefault(t *testing.T) {

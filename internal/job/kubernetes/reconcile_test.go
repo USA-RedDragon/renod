@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/vcs"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -133,7 +133,7 @@ func TestDedupeAndRerun(t *testing.T) {
 		t.Fatalf("the rerun did not start: %d Jobs", len(e.jobs(repo)))
 	}
 	for _, job := range e.jobs(repo) {
-		if job.Name != first && job.Annotations["renovate-server/trigger"] != "webhook" {
+		if job.Name != first && job.Annotations["renod/trigger"] != "webhook" {
 			t.Errorf("the rerun lost its trigger: %v", job.Annotations)
 		}
 	}

@@ -6,7 +6,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/queue"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -25,9 +25,9 @@ func (e *env) term(n int32) {
 func (e *env) termFor(n int32, holder string) {
 	e.t.Helper()
 	leases := e.client.CoordinationV1().Leases(namespace)
-	lease, err := leases.Get(e.t.Context(), "renovate-server", metav1.GetOptions{})
+	lease, err := leases.Get(e.t.Context(), "renod", metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		lease = &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: "renovate-server", UID: "election"}, Spec: coordinationv1.LeaseSpec{HolderIdentity: &holder, LeaseTransitions: &n}}
+		lease = &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: "renod", UID: "election"}, Spec: coordinationv1.LeaseSpec{HolderIdentity: &holder, LeaseTransitions: &n}}
 		_, err = leases.Create(e.t.Context(), lease, metav1.CreateOptions{})
 	} else if err == nil {
 		lease.Spec.LeaseTransitions = &n

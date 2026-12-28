@@ -2,7 +2,7 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   annotations:
-    renovate-server/retry-on-rate-limit: "true"
+    renod/retry-on-rate-limit: "true"
 spec:
   podFailurePolicy:
     rules:
@@ -60,7 +60,7 @@ spec:
               } catch {
                 // If the private log is unavailable, keep Renovate's own exit status.
               }
-              if (!log) console.error('renovate-server: private log unavailable; rate-limit retries disabled for this run');
+              if (!log) console.error('renod: private log unavailable; rate-limit retries disabled for this run');
 
               function rateLimited() {
                 if (!log || !env.RENOVATE_REPOSITORIES) return false;

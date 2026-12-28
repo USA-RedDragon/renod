@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/vcs"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -14,9 +14,9 @@ import (
 )
 
 const (
-	bindingName    = "renovate-server-provider"
-	labelInstance  = "renovate-server/instance"
-	labelPrincipal = "renovate-server/principal"
+	bindingName    = "renod-provider"
+	labelInstance  = "renod/instance"
+	labelPrincipal = "renod/principal"
 )
 
 // ErrForeign indicates that the queue belongs to a different provider, endpoint or principal.

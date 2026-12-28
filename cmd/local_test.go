@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job"
+	"github.com/USA-RedDragon/renod/internal/job"
 )
 
 func TestManualLocalQueue(t *testing.T) {

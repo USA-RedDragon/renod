@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/vcs"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -27,17 +27,17 @@ const (
 	tokenKey         = "token"
 
 	labelManagedBy  = "app.kubernetes.io/managed-by"
-	managedBy       = "renovate-server"
-	labelRepository = "renovate-server/repository-hash"
+	managedBy       = "renod"
+	labelRepository = "renod/repository-hash"
 
-	annotationRepository = "renovate-server/repository"
-	annotationTrigger    = "renovate-server/trigger"
-	annotationQueuedAt   = "renovate-server/queued-at"
-	annotationRerun      = "renovate-server/rerun"
-	annotationSettled    = "renovate-server/settled"
-	annotationAttempt    = "renovate-server/start-attempt"
-	annotationExpiry     = "renovate-server/token-expires-by"
-	annotationTTL        = "renovate-server/ttl-seconds-after-finished"
+	annotationRepository = "renod/repository"
+	annotationTrigger    = "renod/trigger"
+	annotationQueuedAt   = "renod/queued-at"
+	annotationRerun      = "renod/rerun"
+	annotationSettled    = "renod/settled"
+	annotationAttempt    = "renod/start-attempt"
+	annotationExpiry     = "renod/token-expires-by"
+	annotationTTL        = "renod/ttl-seconds-after-finished"
 
 	defaultTTLSeconds = 0
 

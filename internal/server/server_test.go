@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/server"
+	"github.com/USA-RedDragon/renod/internal/server"
 	"github.com/prometheus/client_golang/prometheus"
 )
 

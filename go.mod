@@ -1,4 +1,4 @@
-module github.com/USA-RedDragon/renovate-server
+module github.com/USA-RedDragon/renod
 
 go 1.27.2
 

@@ -11,16 +11,16 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job/host"
-	"github.com/USA-RedDragon/renovate-server/internal/job/host/runner"
+	"github.com/USA-RedDragon/renod/internal/job/host"
+	"github.com/USA-RedDragon/renod/internal/job/host/runner"
 )
 
 const (
 	privateMode       = "private"
-	installationLabel = "renovate-server.installation"
-	runLabel          = "renovate-server.run"
-	attemptLabel      = "renovate-server.attempt"
-	repositoryLabel   = "renovate-server.repository"
+	installationLabel = "renod.installation"
+	runLabel          = "renod.run"
+	attemptLabel      = "renod.attempt"
+	repositoryLabel   = "renod.repository"
 	mountPath         = "/run/renovate-job"
 	workerPath        = mountPath + "/worker"
 	noPrivileges      = "no-new-privileges:true"
@@ -28,7 +28,7 @@ const (
 )
 
 func (q *Runner) name(ticket runner.Ticket) string {
-	return "renovate-" + q.store.ID() + "-" + ticket.Attempt
+	return "renod-" + q.store.ID() + "-" + ticket.Attempt
 }
 func (q *Runner) labels(ticket runner.Ticket) map[string]string {
 	key, id, _ := strings.Cut(ticket.Name, ".")

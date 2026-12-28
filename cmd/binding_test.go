@@ -7,7 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/cmd"
+	"github.com/USA-RedDragon/renod/cmd"
 )
 
 func TestPrincipalRetry(t *testing.T) {

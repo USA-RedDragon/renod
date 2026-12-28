@@ -4,13 +4,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/job/kubernetes"
+	"github.com/USA-RedDragon/renod/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/vcs"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-const instanceKey = "renovate-server/instance"
+const instanceKey = "renod/instance"
 
 func (e *env) bound(platform vcs.Platform, principal string, legacy bool) (*kubernetes.Runner, error) {
 	e.t.Helper()

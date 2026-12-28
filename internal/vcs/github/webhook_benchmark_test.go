@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/metrics"
+	"github.com/USA-RedDragon/renod/internal/metrics"
 	"github.com/prometheus/client_golang/prometheus"
 )
 

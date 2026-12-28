@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/metrics"
+	"github.com/USA-RedDragon/renod/internal/metrics"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/uuid"
@@ -31,7 +31,7 @@ func Identity(uid string) string {
 // Run calls work for each term. Work must join its workers before returning.
 func Run(ctx context.Context, client coordination.LeasesGetter, namespace, identity string, m *metrics.Metrics, work func(context.Context)) {
 	lock := &resourcelock.LeaseLock{
-		LeaseMeta:  metav1.ObjectMeta{Name: "renovate-server", Namespace: namespace},
+		LeaseMeta:  metav1.ObjectMeta{Name: "renod", Namespace: namespace},
 		Client:     client,
 		LockConfig: resourcelock.ResourceLockConfig{Identity: identity},
 	}

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job"
+	"github.com/USA-RedDragon/renod/internal/job"
 )
 
 // Factory isolates each scenario in its own durable namespace.

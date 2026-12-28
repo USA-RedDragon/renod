@@ -1,9 +1,9 @@
-// Package metrics holds the Prometheus metrics of renovate-server.
+// Package metrics holds the Prometheus metrics of renod.
 package metrics
 
 import "github.com/prometheus/client_golang/prometheus"
 
-// Metrics are the metrics of renovate-server.
+// Metrics are the metrics of renod.
 type Metrics struct {
 	RunsStarted                        *prometheus.CounterVec
 	RunsFinished                       *prometheus.CounterVec
@@ -35,7 +35,7 @@ type Metrics struct {
 // New registers the metrics.
 func New(reg prometheus.Registerer) *Metrics {
 	const (
-		namespace    = "renovate_server"
+		namespace    = "renod"
 		resultLabel  = "result"
 		outcomeLabel = "outcome"
 	)

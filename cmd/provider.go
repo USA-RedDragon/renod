@@ -8,13 +8,13 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/config"
-	"github.com/USA-RedDragon/renovate-server/internal/filter"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/forgeapi"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/forgejo"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/gitea"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/github"
+	"github.com/USA-RedDragon/renod/internal/config"
+	"github.com/USA-RedDragon/renod/internal/filter"
+	"github.com/USA-RedDragon/renod/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/vcs/forgeapi"
+	"github.com/USA-RedDragon/renod/internal/vcs/forgejo"
+	"github.com/USA-RedDragon/renod/internal/vcs/gitea"
+	"github.com/USA-RedDragon/renod/internal/vcs/github"
 )
 
 type providerMetrics interface {

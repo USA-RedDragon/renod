@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job/runnertest"
+	"github.com/USA-RedDragon/renod/internal/job/runnertest"
 )
 
 func TestContainerTimestamps(t *testing.T) {

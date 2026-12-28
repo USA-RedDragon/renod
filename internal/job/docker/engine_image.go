@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/USA-RedDragon/renovate-server/internal/config"
+	"github.com/USA-RedDragon/renod/internal/config"
 )
 
 func (e *Engine) Image(ctx context.Context, ref string) (string, error) {

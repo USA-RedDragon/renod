@@ -1,6 +1,6 @@
 package github
 
-import "github.com/USA-RedDragon/renovate-server/internal/vcs"
+import "github.com/USA-RedDragon/renod/internal/vcs"
 
 func (c *Client) beginRevocationMetrics(done <-chan struct{}) {
 	c.revokeMu.Lock()

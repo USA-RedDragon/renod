@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/configulator/v2"
-	"github.com/USA-RedDragon/renovate-server/internal/config"
+	"github.com/USA-RedDragon/renod/internal/config"
 	"github.com/goccy/go-yaml"
 )
 

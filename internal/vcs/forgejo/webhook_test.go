@@ -9,9 +9,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/filter"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/forgejo"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/vcstest"
+	"github.com/USA-RedDragon/renod/internal/filter"
+	"github.com/USA-RedDragon/renod/internal/vcs/forgejo"
+	"github.com/USA-RedDragon/renod/internal/vcs/vcstest"
 )
 
 const (

@@ -7,7 +7,7 @@ import (
 	"errors"
 	"os"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job/host/runner"
+	"github.com/USA-RedDragon/renod/internal/job/host/runner"
 )
 
 func spawn(context.Context, string, runner.Ticket, *os.File) error { return errors.ErrUnsupported }

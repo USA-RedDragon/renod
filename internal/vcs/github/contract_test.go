@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/filter"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/github"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/vcstest"
+	"github.com/USA-RedDragon/renod/internal/filter"
+	"github.com/USA-RedDragon/renod/internal/vcs/github"
+	"github.com/USA-RedDragon/renod/internal/vcs/vcstest"
 )
 
 func TestWebhookContract(t *testing.T) {

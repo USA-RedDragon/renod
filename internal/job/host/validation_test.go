@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job/host"
+	"github.com/USA-RedDragon/renod/internal/job/host"
 )
 
 func TestRejectRedirectedLock(t *testing.T) {

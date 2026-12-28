@@ -9,8 +9,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job"
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/job"
+	"github.com/USA-RedDragon/renod/internal/queue"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -80,8 +80,8 @@ func (e *env) completedObservationBatch() [observationParallelism]string {
 
 func (e *env) assertObservation(success, failure, runCount, runSum, waitCount, waitSum string) {
 	e.t.Helper()
-	e.assertMetric(`renovate_server_runs_finished_total{result="success"}`, success)
-	e.assertMetric(`renovate_server_runs_finished_total{result="failure"}`, failure)
+	e.assertMetric(`renod_runs_finished_total{result="success"}`, success)
+	e.assertMetric(`renod_runs_finished_total{result="failure"}`, failure)
 	e.assertMetric(runSeconds+"_count", runCount)
 	e.assertMetric(runSeconds+"_sum", runSum)
 	e.assertMetric(waitSeconds+"_count", waitCount)
@@ -94,7 +94,7 @@ func (e *env) assertSettlement(name, want string) {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	if got := j.Annotations["renovate-server/settled"]; got != want {
+	if got := j.Annotations["renod/settled"]; got != want {
 		e.t.Errorf("settlement of %s = %q, want %q", name, got, want)
 	}
 }

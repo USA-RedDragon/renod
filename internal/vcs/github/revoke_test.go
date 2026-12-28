@@ -12,9 +12,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/metrics"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/github"
+	"github.com/USA-RedDragon/renod/internal/metrics"
+	"github.com/USA-RedDragon/renod/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/vcs/github"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -205,7 +205,7 @@ func TestRevocationBudget(t *testing.T) {
 func TestTransientRevocationMetrics(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		const failuresMetric = "renovate_server_transient_credential_release_failures_total"
+		const failuresMetric = "renod_transient_credential_release_failures_total"
 		reg := prometheus.NewRegistry()
 		status, requests := http.StatusBadGateway, 0
 		client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {

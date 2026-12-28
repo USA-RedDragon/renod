@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job"
-	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/job"
+	"github.com/USA-RedDragon/renod/internal/job/kubernetes"
+	"github.com/USA-RedDragon/renod/internal/queue"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -17,7 +17,7 @@ import (
 
 const (
 	damagedRepo  = "example-org/damaged"
-	principalKey = "renovate-server/principal"
+	principalKey = "renod/principal"
 )
 
 func boundEnv(t *testing.T) *env {
@@ -154,7 +154,7 @@ func TestForeignJobWithDamage(t *testing.T) {
 				change(j)
 			})
 			err := e.queue.Reconcile(t.Context())
-			if !errors.Is(err, kubernetes.ErrForeign) || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "renovate-server-provider") || len(e.tokens.minted) != 0 {
+			if !errors.Is(err, kubernetes.ErrForeign) || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "renod-provider") || len(e.tokens.minted) != 0 {
 				t.Fatalf("expected foreign queue error naming the Job and binding, got %v", err)
 			}
 		})
@@ -213,13 +213,13 @@ func TestMalformedJobMetrics(t *testing.T) {
 				}
 				j.Status.Conditions = []batchv1.JobCondition{{Type: condition, Status: corev1.ConditionTrue, LastTransitionTime: metav1.Now()}}
 				if state == cleanupState {
-					j.Annotations["renovate-server/settled"] = state
+					j.Annotations["renod/settled"] = state
 					e.tokens.revokeErr = errors.New("must not release")
 				}
 			})
 			e.reconcile()
-			e.assertMetric(`renovate_server_runs_finished_total{result="success"}`, "0")
-			e.assertMetric(`renovate_server_runs_finished_total{result="failure"}`, "0")
+			e.assertMetric(`renod_runs_finished_total{result="success"}`, "0")
+			e.assertMetric(`renod_runs_finished_total{result="failure"}`, "0")
 			e.assertMetric(runSeconds+"_count", "0")
 			e.assertMetric(pendingReleases, "0")
 			e.assertMetric(releaseFailures, "0")

@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job"
-	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
-	"github.com/USA-RedDragon/renovate-server/internal/metrics"
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/job"
+	"github.com/USA-RedDragon/renod/internal/job/kubernetes"
+	"github.com/USA-RedDragon/renod/internal/metrics"
+	"github.com/USA-RedDragon/renod/internal/queue"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	batchv1 "k8s.io/api/batch/v1"
@@ -94,7 +94,7 @@ func TestSettleFailureDoesNotReplayRerun(t *testing.T) {
 		t.Fatal("missing rerun")
 	}
 	for _, job := range e.jobs(recoveryRepo) {
-		if active(&job) && job.Annotations["renovate-server/trigger"] != string(queue.TriggerManual) {
+		if active(&job) && job.Annotations["renod/trigger"] != string(queue.TriggerManual) {
 			t.Fatal("did not promote queued job")
 		}
 	}

@@ -9,8 +9,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job"
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/job"
+	"github.com/USA-RedDragon/renod/internal/queue"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -23,12 +23,12 @@ import (
 const (
 	retryRepo       = "example-org/limited"
 	policyReason    = "PodFailurePolicy"
-	notBeforeKey    = "renovate-server/not-before"
-	retryEnabledKey = "renovate-server/retry-on-rate-limit"
+	notBeforeKey    = "renod/not-before"
+	retryEnabledKey = "renod/retry-on-rate-limit"
 )
 
 func rateLimitTemplate() string {
-	text := strings.Replace(manifest, "metadata:\n", "metadata:\n  annotations:\n    renovate-server/retry-on-rate-limit: 'true'\n", 1)
+	text := strings.Replace(manifest, "metadata:\n", "metadata:\n  annotations:\n    renod/retry-on-rate-limit: 'true'\n", 1)
 	return strings.Replace(text, "\nspec:\n", `
 spec:
   podFailurePolicy:
@@ -363,8 +363,8 @@ func TestRetryStartIsFencedAcrossLeaderHandover(t *testing.T) {
 			t.Fatal(err)
 		}
 		leases := e.client.CoordinationV1().Leases(namespace)
-		cursor, err := leases.Get(t.Context(), "renovate-server-start", metav1.GetOptions{})
-		if err != nil || cursor.Annotations["renovate-server/pending-job"] != name || cursor.Annotations["renovate-server/pending-uid"] != string(before.UID) {
+		cursor, err := leases.Get(t.Context(), "renod-start", metav1.GetOptions{})
+		if err != nil || cursor.Annotations["renod/pending-job"] != name || cursor.Annotations["renod/pending-uid"] != string(before.UID) {
 			t.Fatalf("ambiguous start wasn't recorded in the cursor: %v", err)
 		}
 		const nextRepo = "example-org/urgent"

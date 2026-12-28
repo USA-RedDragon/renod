@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/vcs"
 )
 
 // Issuer supplies both the controller and the backend with the same authority.

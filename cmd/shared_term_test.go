@@ -13,10 +13,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/cmd"
-	"github.com/USA-RedDragon/renovate-server/internal/config"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/gitlab"
+	"github.com/USA-RedDragon/renod/cmd"
+	"github.com/USA-RedDragon/renod/internal/config"
+	"github.com/USA-RedDragon/renod/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/vcs/gitlab"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	"k8s.io/client-go/kubernetes/scheme"
 )
@@ -71,7 +71,7 @@ func TestSharedTokenTerm(t *testing.T) {
 			kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
-				case "/api/v1/namespaces/renovate/secrets/renovate-server-provider":
+				case "/api/v1/namespaces/renovate/secrets/renod-provider":
 					writeBinding(t, w, b)
 				case leasePath:
 					if r.Method == http.MethodPut {
@@ -93,13 +93,13 @@ func TestSharedTokenTerm(t *testing.T) {
 						}
 						return
 					}
-					writeJobResponse(t, w, `{"apiVersion":"coordination.k8s.io/v1","kind":"Lease","metadata":{"name":"renovate-server","uid":"election"},"spec":{"holderIdentity":"","leaseTransitions":1}}`)
+					writeJobResponse(t, w, `{"apiVersion":"coordination.k8s.io/v1","kind":"Lease","metadata":{"name":"renod","uid":"election"},"spec":{"holderIdentity":"","leaseTransitions":1}}`)
 				case leasePath + "-start":
 					select {
 					case cursor <- struct{}{}:
 					default:
 					}
-					writeJobResponse(t, w, `{"apiVersion":"coordination.k8s.io/v1","kind":"Lease","metadata":{"name":"renovate-server-start"}}`)
+					writeJobResponse(t, w, `{"apiVersion":"coordination.k8s.io/v1","kind":"Lease","metadata":{"name":"renod-start"}}`)
 				case jobsPath:
 					if r.URL.Query().Get("watch") == "true" {
 						<-r.Context().Done()

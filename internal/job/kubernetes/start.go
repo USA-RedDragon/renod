@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	jobs "github.com/USA-RedDragon/renovate-server/internal/job"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	jobs "github.com/USA-RedDragon/renod/internal/job"
+	"github.com/USA-RedDragon/renod/internal/vcs"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"

@@ -6,8 +6,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/vcs"
 )
 
 // Run describes one observation of a run. ID distinguishes successive uses

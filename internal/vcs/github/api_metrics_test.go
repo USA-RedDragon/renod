@@ -8,14 +8,14 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/metrics"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/github"
+	"github.com/USA-RedDragon/renod/internal/metrics"
+	"github.com/USA-RedDragon/renod/internal/vcs/github"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
 const (
-	apiRequestsMetric = "renovate_server_vcs_api_requests_total"
-	quotaMetric       = "renovate_server_github_rate_limit_remaining"
+	apiRequestsMetric = "renod_vcs_api_requests_total"
+	quotaMetric       = "renod_github_rate_limit_remaining"
 	remainingHeader   = "X-RateLimit-Remaining"
 	outcomeSuccess    = "success"
 	outcomeClient     = "client_error"

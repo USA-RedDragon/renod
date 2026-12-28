@@ -23,11 +23,11 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/configulator/v2"
-	"github.com/USA-RedDragon/renovate-server/cmd"
-	"github.com/USA-RedDragon/renovate-server/internal/config"
-	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/github"
+	"github.com/USA-RedDragon/renod/cmd"
+	"github.com/USA-RedDragon/renod/internal/config"
+	"github.com/USA-RedDragon/renod/internal/job/kubernetes"
+	"github.com/USA-RedDragon/renod/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/vcs/github"
 	"github.com/spf13/cobra"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -106,8 +106,8 @@ func writeJobResponse(t *testing.T, w http.ResponseWriter, payload string) {
 	}
 }
 
-const leasePath = "/apis/coordination.k8s.io/v1/namespaces/renovate/leases/renovate-server"
-const heldLease = `{"apiVersion":"coordination.k8s.io/v1","kind":"Lease","metadata":{"name":"renovate-server"},"spec":{"holderIdentity":"alice","leaseDurationSeconds":15}}`
+const leasePath = "/apis/coordination.k8s.io/v1/namespaces/renovate/leases/renod"
+const heldLease = `{"apiVersion":"coordination.k8s.io/v1","kind":"Lease","metadata":{"name":"renod"},"spec":{"holderIdentity":"alice","leaseDurationSeconds":15}}`
 
 func fixtureKey(t *testing.T) string {
 	t.Helper()
@@ -142,7 +142,7 @@ func serverCommand(t *testing.T, endpoint string) (*cobra.Command, net.Listener)
 
 func providerSecret(t *testing.T, w http.ResponseWriter, r *http.Request, endpoint string) bool {
 	t.Helper()
-	if r.URL.Path != "/api/v1/namespaces/renovate/secrets/renovate-server-provider" {
+	if r.URL.Path != "/api/v1/namespaces/renovate/secrets/renod-provider" {
 		return false
 	}
 	writeBinding(t, w, vcs.NewBinding(github.Platform(endpoint), "1", true))
@@ -152,7 +152,7 @@ func providerSecret(t *testing.T, w http.ResponseWriter, r *http.Request, endpoi
 func writeBinding(t *testing.T, w http.ResponseWriter, b vcs.Binding) {
 	t.Helper()
 	immutable := true
-	s := corev1.Secret{TypeMeta: metav1.TypeMeta{Kind: "Secret", APIVersion: "v1"}, ObjectMeta: metav1.ObjectMeta{Name: "renovate-server-provider", Labels: map[string]string{"app.kubernetes.io/managed-by": "renovate-server"}}, Immutable: &immutable, Data: map[string][]byte{"instance": []byte(b.Instance), "principal": []byte(b.Principal)}}
+	s := corev1.Secret{TypeMeta: metav1.TypeMeta{Kind: "Secret", APIVersion: "v1"}, ObjectMeta: metav1.ObjectMeta{Name: "renod-provider", Labels: map[string]string{"app.kubernetes.io/managed-by": "renod"}}, Immutable: &immutable, Data: map[string][]byte{"instance": []byte(b.Instance), "principal": []byte(b.Principal)}}
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(s); err != nil {
 		t.Error(err)
@@ -189,7 +189,7 @@ func TestStandbyServesWithoutDispatching(t *testing.T) {
 	var elections, passes, sweeps, bindings atomic.Int32
 	var available atomic.Bool
 	kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/renovate-server-provider") {
+		if strings.HasSuffix(r.URL.Path, "/renod-provider") {
 			bindings.Add(1)
 			if !available.Load() {
 				http.Error(w, "temporary", http.StatusServiceUnavailable)
@@ -274,9 +274,9 @@ func TestStandbyServesWithoutDispatching(t *testing.T) {
 		t.Errorf("standby ran %d passes and %d sweeps", passes.Load(), sweeps.Load())
 	}
 	want := map[string]float64{
-		`renovate_server_kubernetes_api_requests_total{outcome="success",resource="jobs",verb="list"}`:  1,
-		`renovate_server_kubernetes_api_requests_total{outcome="success",resource="leases",verb="get"}`: 1,
-		`renovate_server_kubernetes_client_throttle_duration_seconds_count`:                             2,
+		`renod_kubernetes_api_requests_total{outcome="success",resource="jobs",verb="list"}`:  1,
+		`renod_kubernetes_api_requests_total{outcome="success",resource="leases",verb="get"}`: 1,
+		`renod_kubernetes_client_throttle_duration_seconds_count`:                             2,
 	}
 	for metric, minimum := range want {
 		var count float64
@@ -359,7 +359,7 @@ func TestRunQueuesManualJob(t *testing.T) {
 	}
 	select {
 	case job := <-created:
-		if job.Labels["renovate-server/instance"] == "" {
+		if job.Labels["renod/instance"] == "" {
 			t.Error("unbound manual job")
 		}
 		if job.Spec.Suspend == nil || !*job.Spec.Suspend {

@@ -6,10 +6,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/config"
-	"github.com/USA-RedDragon/renovate-server/internal/filter"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs"
-	"github.com/USA-RedDragon/renovate-server/internal/vcs/forgeapi"
+	"github.com/USA-RedDragon/renod/internal/config"
+	"github.com/USA-RedDragon/renod/internal/filter"
+	"github.com/USA-RedDragon/renod/internal/vcs"
+	"github.com/USA-RedDragon/renod/internal/vcs/forgeapi"
 )
 
 func forgeProvider(cfg *config.Config, manual bool, g config.Forge, protocol forgeapi.Protocol, m forgeapi.Observer) (*provider, error) {

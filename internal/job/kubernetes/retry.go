@@ -4,16 +4,16 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job"
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/job"
+	"github.com/USA-RedDragon/renod/internal/queue"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 )
 
 const (
-	annotationRetryEnabled = "renovate-server/retry-on-rate-limit"
-	annotationRetryCount   = "renovate-server/retry-count"
-	annotationNotBefore    = "renovate-server/not-before"
+	annotationRetryEnabled = "renod/retry-on-rate-limit"
+	annotationRetryCount   = "renod/retry-count"
+	annotationNotBefore    = "renod/not-before"
 	rateLimitExitCode      = 75
 )
 

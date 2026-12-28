@@ -3,7 +3,7 @@ package kubernetes
 import (
 	"context"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job"
+	"github.com/USA-RedDragon/renod/internal/job"
 	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"

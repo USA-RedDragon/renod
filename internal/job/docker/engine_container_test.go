@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job/docker"
+	"github.com/USA-RedDragon/renod/internal/job/docker"
 )
 
 const (

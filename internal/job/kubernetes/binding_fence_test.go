@@ -5,9 +5,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/USA-RedDragon/renovate-server/internal/job"
-	"github.com/USA-RedDragon/renovate-server/internal/job/kubernetes"
-	"github.com/USA-RedDragon/renovate-server/internal/queue"
+	"github.com/USA-RedDragon/renod/internal/job"
+	"github.com/USA-RedDragon/renod/internal/job/kubernetes"
+	"github.com/USA-RedDragon/renod/internal/queue"
 	batchv1 "k8s.io/api/batch/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -15,7 +15,7 @@ import (
 	clienttesting "k8s.io/client-go/testing"
 )
 
-const cursorLease = "renovate-server-start"
+const cursorLease = "renod-start"
 
 func boundFence(t *testing.T) *env {
 	t.Helper()
@@ -47,8 +47,8 @@ func TestDamagedFence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			cursor.Annotations["renovate-server/pending-job"] = runs[0].Name
-			cursor.Annotations["renovate-server/pending-uid"] = runs[0].ID
+			cursor.Annotations["renod/pending-job"] = runs[0].Name
+			cursor.Annotations["renod/pending-uid"] = runs[0].ID
 			if _, err = leases.Update(ctx, cursor, metav1.UpdateOptions{}); err != nil {
 				t.Fatal(err)
 			}
@@ -123,7 +123,7 @@ func TestRejectedBoundStart(t *testing.T) {
 				t.Fatal("accepted changed job")
 			}
 			cursor, readErr := e.client.CoordinationV1().Leases(namespace).Get(ctx, cursorLease, metav1.GetOptions{})
-			if readErr != nil || cursor.Annotations["renovate-server/pending-job"] != run.Name {
+			if readErr != nil || cursor.Annotations["renod/pending-job"] != run.Name {
 				t.Fatal("start did not advance the cursor")
 			}
 			_, secretErr := e.client.CoreV1().Secrets(namespace).Get(ctx, run.Name, metav1.GetOptions{})
