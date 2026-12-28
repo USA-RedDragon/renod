@@ -16,6 +16,8 @@ A file lock elects one leader. A hung leader keeps the lock until the process ex
 
 `jobs.deadline` starts at worker launch, not enqueue. The default and maximum are one hour. `jobs.retention` keeps settled records and logs for the configured time after completion. The default is no retention after cleanup. Keep a server running to finish credential cleanup. Both host runners retry unused GitHub credentials saved in the private `releases.json` file. Shared forge tokens are never revoked by renod.
 
+Set `jobs.retry-on-rate-limit: true` to opt in for either host runner. The worker needs Node.js (`node` on the worker PATH) and a Renovate version that supports `RENOVATE_EXIT_CODE_FOR_ERRORS`; renod wraps the configured command and enables that variable for each opted-in run. Other platform failures count as failures without a retry. Confirmed rate limits use the same [two-retry schedule as Kubernetes](job-template.md#retry-rate-limited-jobs), stored in the host queue across restarts; webhook or manual requests can skip the delay.
+
 ## Docker and Podman
 
 Run renod and the engine on the same Linux host. Use a dedicated host and give the local engine socket to the server, never to workers. A rootful Docker socket grants root-equivalent access, even in a read-only mount. A rootless Podman socket grants control as the Podman user.
