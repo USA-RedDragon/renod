@@ -9,10 +9,12 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/USA-RedDragon/renovate-server/internal/job"
 	"github.com/USA-RedDragon/renovate-server/internal/queue"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clienttesting "k8s.io/client-go/testing"
@@ -292,4 +294,129 @@ func TestOtherFailuresDoNotRetry(t *testing.T) {
 			}
 		})
 	}
+}
+func TestRetryCooldownDoesNotCountAsQueueWait(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, 1)
+		e.restart(rateLimitTemplate(), 1)
+		e.enqueue(retryRepo, queue.TriggerManual, queue.Queued)
+		e.reconcile()
+		e.failWithReason(retryRepo, policyReason)
+		e.reconcile()
+		due := e.retryTime(retryRepo)
+		e.restart(rateLimitTemplate(), 1)
+		e.reconcile()
+		if got := testutil.ToFloat64(e.metrics.Queued); got != 0 {
+			t.Errorf("queue reports %v during cooldown, want zero", got)
+		}
+		const wait = 13 * time.Second
+		time.Sleep(time.Until(due) + wait)
+		e.reconcile()
+		e.assertSingleQueueWait(wait)
+	})
+}
+
+func TestProviderRejectsRetryAfterRepositoryBecomesInvalid(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 1)
+	e.restart(rateLimitTemplate(), 1)
+	e.enqueue(retryRepo, queue.TriggerManual, queue.Queued)
+	e.reconcile()
+	e.failWithReason(retryRepo, policyReason)
+	e.queue = job.NewWithValidation(e.runner, e.tokens, 1, e.metrics, func(string) bool { return false })
+	e.reconcile()
+	if jobs := e.jobs(retryRepo); len(jobs) != 1 || *jobs[0].Spec.Suspend {
+		t.Fatalf("invalid repository retained a retry: %d Jobs", len(jobs))
+	}
+	if got := testutil.ToFloat64(e.metrics.RunsFinished.WithLabelValues("failure")); got != 1 {
+		t.Errorf("failures = %v, want 1", got)
+	}
+}
+func TestRetryStartIsFencedAcrossLeaderHandover(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := newFenceEnv(t, 1)
+		e.restart(rateLimitTemplate(), 1)
+		e.term(1)
+		e.enqueue(retryRepo, queue.TriggerManual, queue.Queued)
+		e.reconcile()
+		e.failWithReason(retryRepo, policyReason)
+		e.reconcile()
+		due := e.retryTime(retryRepo)
+		time.Sleep(time.Until(due))
+		var delayed clienttesting.PatchAction
+		e.client.PrependReactor("patch", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+			if delayed == nil {
+				delayed, _ = a.(clienttesting.PatchAction)
+				return true, nil, io.ErrUnexpectedEOF
+			}
+			return false, nil, nil
+		})
+		if err := e.queue.Reconcile(t.Context()); !errors.Is(err, job.ErrStartUnknown) || delayed == nil {
+			t.Fatalf("expected ambiguous retry start: %v", err)
+		}
+		name := delayed.GetName()
+		api := e.client.BatchV1().Jobs(namespace)
+		before, err := api.Get(t.Context(), name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		leases := e.client.CoordinationV1().Leases(namespace)
+		cursor, err := leases.Get(t.Context(), "renovate-server-start", metav1.GetOptions{})
+		if err != nil || cursor.Annotations["renovate-server/pending-job"] != name || cursor.Annotations["renovate-server/pending-uid"] != string(before.UID) {
+			t.Fatalf("ambiguous start wasn't recorded in the cursor: %v", err)
+		}
+		const nextRepo = "example-org/urgent"
+		e.enqueue(nextRepo, queue.TriggerWebhook, queue.Queued)
+		e.restart(rateLimitTemplate(), 1)
+		e.termFor(2, "example-leader-two")
+		e.reconcile()
+		_, err = api.Patch(t.Context(), name, delayed.GetPatchType(), delayed.GetPatch(), metav1.PatchOptions{})
+		if !apierrors.IsConflict(err) || e.running(retryRepo) != 0 || e.running(nextRepo) != 1 {
+			t.Fatalf("late retry start was not fenced under the new leader: %v", err)
+		}
+		e.finish(nextRepo, batchv1.JobComplete)
+		e.reconcile()
+		after, err := api.Get(t.Context(), name, metav1.GetOptions{})
+		if err != nil || after.UID != before.UID || after.Annotations[notBeforeKey] != due.Format(time.RFC3339Nano) || e.running(retryRepo) != 1 || len(e.jobs(retryRepo)) != 2 {
+			t.Fatalf("new leader did not start the original retry exactly once: %v", err)
+		}
+	})
+}
+func TestPromotedRetryWaitStartsAtTheNewRequest(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, 1)
+		e.restart(rateLimitTemplate(), 1)
+		e.enqueue(retryRepo, queue.TriggerManual, queue.Queued)
+		e.reconcile()
+		e.failWithReason(retryRepo, policyReason)
+		e.reconcile()
+		e.restart(rateLimitTemplate(), 1)
+		time.Sleep(time.Minute)
+		e.enqueue(retryRepo, queue.TriggerWebhook, queue.AlreadyQueued)
+		const wait = 3 * time.Second
+		time.Sleep(wait)
+		e.reconcile()
+		e.assertSingleQueueWait(wait)
+	})
+}
+
+func (e *env) assertSingleQueueWait(wait time.Duration) {
+	e.t.Helper()
+	families, err := e.registry.Gather()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	for _, family := range families {
+		if strings.HasSuffix(family.GetName(), "_queue_wait_duration_seconds") {
+			h := family.GetMetric()[0].GetHistogram()
+			if h.GetSampleCount() != 1 || h.GetSampleSum() != wait.Seconds() {
+				e.t.Errorf("queue histogram count=%d sum=%g, want one %s wait after eligibility", h.GetSampleCount(), h.GetSampleSum(), wait)
+			}
+			return
+		}
+	}
+	e.t.Fatal("queue wait histogram missing")
 }

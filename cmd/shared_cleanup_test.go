@@ -22,9 +22,14 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/vcs/gitlab"
 	"github.com/prometheus/client_golang/prometheus"
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
+	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
+	clienttesting "k8s.io/client-go/testing"
 )
 
 type parallelCleanup struct {
@@ -175,4 +180,117 @@ func exerciseSharedCleanup(t *testing.T, repos []string, platform vcs.Platform, 
 	if cred, err := client.Acquire(ctx, repos[0]); err != nil || cred != (vcs.Credential{Value: shared}) {
 		t.Fatal("shared token not reusable")
 	}
+}
+func TestGitLabNestedRetryUsesSharedToken(t *testing.T) {
+	t.Parallel()
+	const repo = "example-org/Platform/Tools/Retry"
+	api := newSharedGitLabFixture(t, []string{repo})
+	platform, err := gitlab.Platform(api.URL + sharedGitLabAPI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer, err := gitlab.New(gitlab.Options{Endpoint: platform.Endpoint, Token: gitLabWorkerToken, CAFile: forgeCA(t, api.Server)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl, err := kubernetes.LoadTemplate("../job.example.yaml", platform)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kube := fake.NewClientset()
+	jobs := kube.BatchV1().Jobs(failoverNS)
+	secrets := kube.CoreV1().Secrets(failoverNS)
+	kube.PrependReactor("create", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		req, ok := a.(clienttesting.CreateAction)
+		if !ok {
+			return false, nil, nil
+		}
+		if j, ok := req.GetObject().(*batchv1.Job); ok {
+			j.UID = types.UID(j.Name)
+		}
+		return false, nil, nil
+	})
+	r := kubernetes.New(jobs, jobs, secrets, kube.CoordinationV1().Leases(failoverNS), tmpl, issuer)
+	ctx := t.Context()
+	names := gitlab.Names()
+	if err := r.Bind(ctx, vcs.NewBinding(platform, "42", false), names); err != nil {
+		t.Fatal(err)
+	}
+	q := job.NewWithValidation(r, issuer, 1, metrics.New(prometheus.NewRegistry()), names.Valid)
+	if _, err := q.Enqueue(ctx, repo, queue.TriggerManual); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	initial, err := jobs.List(ctx, metav1.ListOptions{})
+	if err != nil || len(initial.Items) != 1 {
+		t.Fatalf("expected one initial Job: %v", err)
+	}
+	old := &initial.Items[0]
+	assertSharedRetryToken(t, secrets, old.Name)
+	old.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: "PodFailurePolicy", LastTransitionTime: metav1.Now()}}
+	if _, err := jobs.UpdateStatus(ctx, old, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	retry := findWaitingSharedRetry(t, r, repo)
+	if _, err := secrets.Get(ctx, old.Name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("finished Job Secret was not removed: %v", err)
+	}
+	if _, err := secrets.Get(ctx, retry.Name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("cooling retry already has a Secret: %v", err)
+	}
+	if outcome, err := q.Enqueue(ctx, repo, queue.TriggerWebhook); err != nil || outcome != queue.AlreadyQueued {
+		t.Fatalf("expected to promote %s, got %s: %v", retry.Name, outcome, err)
+	}
+	if err := q.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertSharedRetryToken(t, secrets, retry.Name)
+	j, err := jobs.Get(ctx, retry.Name, metav1.GetOptions{})
+	if err != nil || string(j.UID) != retry.ID || *j.Spec.Suspend {
+		t.Fatalf("promotion did not start the same nested retry: %v", err)
+	}
+	j.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
+	if _, err := jobs.UpdateStatus(ctx, j, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	remaining, err := secrets.List(ctx, metav1.ListOptions{})
+	if err != nil || len(remaining.Items) != 1 {
+		t.Fatalf("expected only the binding Secret: %v", err)
+	}
+	if got := api.projectReads.Load(); got != 2 {
+		t.Errorf("GitLab project reads = %d, want one for each launch", got)
+	}
+}
+
+func assertSharedRetryToken(t *testing.T, secrets coreclient.SecretInterface, name string) {
+	t.Helper()
+	s, err := secrets.Get(t.Context(), name, metav1.GetOptions{})
+	if err != nil || string(s.Data["token"]) != gitLabWorkerToken {
+		t.Fatalf("Job %s did not obtain the shared credential: %v", name, err)
+	}
+}
+func findWaitingSharedRetry(t *testing.T, r job.Runner, repo string) job.Run {
+	t.Helper()
+	runs, err := r.List(t.Context())
+	if err != nil || len(runs) != 2 {
+		t.Fatalf("expected an initial Job and a retry of %s: %v", repo, err)
+	}
+	var retry job.Run
+	for _, run := range runs {
+		if run.Trigger == queue.TriggerRetry {
+			retry = run
+		}
+	}
+	if retry.Repository != repo || retry.State != queue.Waiting || !retry.NotBefore.After(time.Now()) || retry.RetryCount != 1 {
+		t.Fatalf("retry lost the nested repository or cooldown: %v", retry)
+	}
+	return retry
 }

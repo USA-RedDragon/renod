@@ -19,20 +19,25 @@ const identity = "leader"
 
 func (e *env) term(n int32) {
 	e.t.Helper()
+	e.termFor(n, identity)
+}
+
+func (e *env) termFor(n int32, holder string) {
+	e.t.Helper()
 	leases := e.client.CoordinationV1().Leases(namespace)
 	lease, err := leases.Get(e.t.Context(), "renovate-server", metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		holder := identity
 		lease = &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: "renovate-server", UID: "election"}, Spec: coordinationv1.LeaseSpec{HolderIdentity: &holder, LeaseTransitions: &n}}
 		_, err = leases.Create(e.t.Context(), lease, metav1.CreateOptions{})
 	} else if err == nil {
 		lease.Spec.LeaseTransitions = &n
+		lease.Spec.HolderIdentity = &holder
 		_, err = leases.Update(e.t.Context(), lease, metav1.UpdateOptions{})
 	}
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	e.runner.BeginTerm(identity)
+	e.runner.BeginTerm(holder)
 }
 
 func TestFenceRetriesStatusConflict(t *testing.T) {
