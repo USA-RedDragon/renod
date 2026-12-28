@@ -26,7 +26,8 @@ func TestMain(m *testing.M) {
 		if os.Getenv("GITHUB_PRIVATE_KEY") != "" || os.Getenv("GITHUB_WEBHOOK_SECRET") != "" || os.Getenv("SERVER_CANARY") != "" {
 			os.Exit(2)
 		}
-		if err := local.Supervise(os.Args[2:]); err != nil {
+		nodePath := filepath.Join(filepath.Dir(os.Args[2]), "bin")
+		if err := local.SuperviseWithNodePathForTest(os.Args[2:], nodePath); err != nil {
 			os.Exit(1)
 		}
 		os.Exit(0)
@@ -38,6 +39,7 @@ func TestContract(t *testing.T) {
 	t.Parallel()
 	runnertest.Run(t, newFixture)
 	runnertest.Handoff(t, newFixture)
+	runnertest.Retries(t, newFixture)
 }
 
 type fixture struct {
@@ -55,7 +57,23 @@ test -n "$RENOVATE_TOKEN"
 echo "$attempt" >> "$1/starts"
 while ! test -f "$1/$attempt" && ! test -f "$1/done"; do sleep 0.02; done
 echo "$attempt" >> "$1/exits"
+if test -e "$1/$attempt.limited"; then
+  if test "${RENOVATE_EXIT_CODE_FOR_ERRORS:-}" = true; then exit 4; fi
+  exit 75
+fi
 test ! -e "$1/$attempt.failed"`
+
+const fakeNode = `#!/bin/sh
+set -eu
+test "$1" = --input-type=commonjs && test "$2" = -e
+shift 3
+test "$1" = -- && test "$2" = --inherit-worker-group
+shift 2
+export RENOVATE_EXIT_CODE_FOR_ERRORS=true
+status=0
+"$@" || status=$?
+if test "$status" = 4; then exit 75; fi
+exit "$status"`
 
 func newFixture(t *testing.T, opts runnertest.Options) runnertest.Fixture {
 	t.Helper()
@@ -63,7 +81,16 @@ func newFixture(t *testing.T, opts runnertest.Options) runnertest.Fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{t: t, dir: filepath.Join(base, "state"), names: make(map[string]string), spec: runner.Spec{Command: []string{"/bin/sh", "-c", controlled, "worker", base}, Platform: vcs.Platform{Name: "example", Endpoint: "https://api.example.org", Deadline: opts.Deadline}, Retention: opts.TTL, Concurrency: opts.Concurrency}}
+	if opts.RetryOnRateLimit {
+		bin := filepath.Join(base, "bin")
+		if err := os.Mkdir(bin, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bin, "node"), []byte(fakeNode), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := &fixture{t: t, dir: filepath.Join(base, "state"), names: make(map[string]string), spec: runner.Spec{RetryOnRateLimit: opts.RetryOnRateLimit, Command: []string{"/bin/sh", "-c", controlled, "worker", base}, Platform: vcs.Platform{Name: "example", Endpoint: "https://api.example.org", Deadline: opts.Deadline}, Retention: opts.TTL, Concurrency: opts.Concurrency}}
 	t.Cleanup(func() {
 		f.touch("done")
 		f.until(func() bool {
@@ -155,8 +182,12 @@ func (f *fixture) Finish(id string, result runnertest.Result) {
 	defer f.mu.Unlock()
 	for name, attempt := range f.names {
 		if strings.HasSuffix(name, "."+id) {
-			if result == runnertest.Failure {
+			switch result {
+			case runnertest.Failure:
 				f.touch(attempt + ".failed")
+			case runnertest.RateLimited:
+				f.touch(attempt + ".limited")
+			case runnertest.Success:
 			}
 			f.touch(attempt)
 			f.until(func() bool { return f.finished(name) })

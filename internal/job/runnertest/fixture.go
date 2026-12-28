@@ -12,8 +12,9 @@ import (
 type Factory func(*testing.T, Options) Fixture
 
 type Options struct {
-	Concurrency   int
-	TTL, Deadline time.Duration
+	Concurrency      int
+	RetryOnRateLimit bool
+	TTL, Deadline    time.Duration
 }
 
 type Result int
@@ -21,6 +22,7 @@ type Result int
 const (
 	Success Result = iota
 	Failure
+	RateLimited Result = 75
 )
 
 // Evidence records worker IDs in execution order, including repeated starts,

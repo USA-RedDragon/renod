@@ -32,6 +32,7 @@ func TestContract(t *testing.T) {
 	factory := func(t *testing.T, opts runnertest.Options) runnertest.Fixture { return newFixture(t, opts) }
 	runnertest.Run(t, factory)
 	runnertest.Handoff(t, factory)
+	runnertest.Retries(t, factory)
 }
 
 type fixture struct {
@@ -60,7 +61,7 @@ func newFixture(t *testing.T, opts runnertest.Options) *fixture {
 	})
 	f := &fixture{t: t, dir: filepath.Join(t.TempDir(), "state"), engine: "engine-one",
 		cfg:  config.Docker{Socket: filepath.Join(sock, "s"), Image: "sha256:" + strings.Repeat("a", 64), Network: "worker-egress", Memory: "256Mi", TmpSize: "64Mi", CPUMillis: 500, PidsLimit: 32},
-		spec: runner.Spec{Concurrency: opts.Concurrency, Retention: opts.TTL, Platform: vcs.Platform{Deadline: opts.Deadline, Name: "example", Endpoint: "https://api.example.org"}, Command: []string{"renovate"}},
+		spec: runner.Spec{RetryOnRateLimit: opts.RetryOnRateLimit, Concurrency: opts.Concurrency, Retention: opts.TTL, Platform: vcs.Platform{Deadline: opts.Deadline, Name: "example", Endpoint: "https://api.example.org"}, Command: []string{"renovate"}},
 	}
 	l, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", f.cfg.Socket)
 	if err != nil {
@@ -110,7 +111,7 @@ func (f *fixture) Finish(id string, result runnertest.Result) {
 	defer f.mu.Unlock()
 	for _, c := range f.created {
 		if c != nil && c.Config.Labels[runLabel] == id && c.State.Running {
-			c.State = docker.ContainerState{Status: "exited", ExitCode: int(result), FinishedAt: time.Now()}
+			c.State = docker.ContainerState{Status: "exited", ExitCode: int(result), StartedAt: c.State.StartedAt, FinishedAt: time.Now()}
 			f.exits = append(f.exits, id)
 			return
 		}
@@ -229,7 +230,7 @@ func (f *fixture) container(w http.ResponseWriter, r *http.Request, path string)
 			if c.State.Status != "created" {
 				f.t.Error("restarted container")
 			}
-			c.State = docker.ContainerState{Status: "running", Running: true}
+			c.State = docker.ContainerState{Status: "running", Running: true, StartedAt: time.Now()}
 			if gate := f.hold; gate != nil {
 				f.hold = nil
 				f.mu.Unlock()

@@ -34,6 +34,31 @@ func Run(t *testing.T, factory Factory) {
 	run(t, factory, 8, map[string]func(*suite){"parallel cleanup": parallelCleanup})
 }
 
+// Retries checks the result and durable scheduling contract of each backend.
+func Retries(t *testing.T, factory Factory) {
+	t.Helper()
+	for _, tc := range []struct {
+		name     string
+		enabled  bool
+		scenario func(*suite)
+	}{
+		{"disabled", false, noRetry},
+		{"restart and promotion", true, retryAndPromote},
+		{"cleanup failure", true, failedCleanupDoesNotRetry},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := factory(t, Options{Concurrency: 1, TTL: time.Hour, Deadline: time.Minute, RetryOnRateLimit: tc.enabled})
+			if err := f.Check(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			s := &suite{t: t, Fixture: f, limit: 1, issuer: &Recorder{}}
+			s.open()
+			tc.scenario(s)
+		})
+	}
+}
+
 // Handoff checks that even a stale leader cannot exceed a single slot.
 func Handoff(t *testing.T, factory Factory) {
 	t.Helper()

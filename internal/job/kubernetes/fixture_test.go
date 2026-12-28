@@ -43,7 +43,11 @@ func newFixture(t *testing.T, opts runnertest.Options) runnertest.Fixture {
 	t.Helper()
 	platform := testPlatform()
 	platform.Deadline = opts.Deadline
-	text := strings.Replace(manifest, "spec:", fmt.Sprintf("spec:\n  ttlSecondsAfterFinished: %d", opts.TTL/time.Second), 1)
+	template := manifest
+	if opts.RetryOnRateLimit {
+		template = rateLimitTemplate()
+	}
+	text := strings.Replace(template, "spec:", fmt.Sprintf("spec:\n  ttlSecondsAfterFinished: %d", opts.TTL/time.Second), 1)
 	tmpl, err := kubernetes.ParseTemplate([]byte(text), platform)
 	if err != nil {
 		t.Fatal(err)
@@ -197,10 +201,14 @@ func (f *fixture) Finish(id string, result runnertest.Result) {
 			f.t.Fatal("worker not running")
 		}
 		kind := batchv1.JobComplete
-		if result == runnertest.Failure {
+		if result != runnertest.Success {
 			kind = batchv1.JobFailed
 		}
-		j.Status.Conditions = []batchv1.JobCondition{{Type: kind, Status: corev1.ConditionTrue, LastTransitionTime: metav1.Now()}}
+		condition := batchv1.JobCondition{Type: kind, Status: corev1.ConditionTrue, LastTransitionTime: metav1.Now()}
+		if result == runnertest.RateLimited {
+			condition.Reason = policyReason
+		}
+		j.Status.Conditions = []batchv1.JobCondition{condition}
 		if _, err := jobs.UpdateStatus(f.t.Context(), j, metav1.UpdateOptions{}); err != nil {
 			f.t.Fatal(err)
 		}
