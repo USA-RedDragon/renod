@@ -59,6 +59,9 @@ func (s *Store) term(ctx context.Context, m *metrics.Metrics, work func(context.
 	defer m.Leader.Set(0)
 	defer m.Running.Set(0)
 	defer m.Queued.Set(0)
+	defer m.Repositories.Set(0)
+	defer m.CredentialReleasesPending.Set(0)
+	defer m.TransientCredentialReleasesPending.Set(0)
 	work(ctx)
 	return nil
 }

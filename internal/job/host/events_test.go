@@ -103,6 +103,9 @@ func TestLeaderDrain(t *testing.T) {
 		first.Lead(ctx, m, func(ctx context.Context) {
 			m.Queued.Set(1)
 			m.Running.Set(1)
+			m.Repositories.Set(2)
+			m.CredentialReleasesPending.Set(3)
+			m.TransientCredentialReleasesPending.Set(4)
 			close(active)
 			<-ctx.Done()
 			select {
@@ -135,7 +138,7 @@ func TestLeaderDrain(t *testing.T) {
 	if follower.Err() == nil {
 		t.Fatal("no second term")
 	}
-	for _, g := range []prometheus.Gauge{m.Leader, m.Queued, m.Running} {
+	for _, g := range []prometheus.Gauge{m.Leader, m.Queued, m.Running, m.Repositories, m.CredentialReleasesPending, m.TransientCredentialReleasesPending} {
 		if testutil.ToFloat64(g) != 0 {
 			t.Fatal("stale gauge")
 		}
