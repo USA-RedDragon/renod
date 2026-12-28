@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/USA-RedDragon/renovate-server/internal/vcs"
 )
 
 const rateLimitRemaining = "X-RateLimit-Remaining"
@@ -36,16 +38,5 @@ func (c apiClient) observe(resp *http.Response, limited bool) {
 			c.metrics.ObserveGitHubAppQuota(remaining)
 		}
 	}
-	outcome := "client_error"
-	switch {
-	case resp == nil:
-		outcome = "transport_error"
-	case limited:
-		outcome = "rate_limited"
-	case resp.StatusCode >= http.StatusInternalServerError:
-		outcome = "server_error"
-	case resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices:
-		outcome = "success"
-	}
-	c.metrics.ObserveVCSRequest("github", outcome)
+	c.metrics.ObserveVCSRequest("github", vcs.RequestOutcome(resp, limited))
 }

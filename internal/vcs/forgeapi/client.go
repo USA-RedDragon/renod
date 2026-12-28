@@ -41,8 +41,14 @@ func (p Protocol) Platform(endpoint string) vcs.Platform {
 	return vcs.Platform{Name: p.Name, Endpoint: strings.TrimRight(endpoint, "/") + "/", Deadline: time.Hour}
 }
 
+// Observer records forge HTTP attempts by provider and outcome.
+type Observer interface {
+	ObserveVCSRequest(provider, outcome string)
+}
+
 // Client uses one dedicated account for discovery, actor checks and runs.
 type Client struct {
+	metrics     Observer
 	protocol    Protocol
 	root, token string
 	secret      []byte
@@ -53,9 +59,14 @@ type Client struct {
 
 // New prepares an API client that will not follow redirects.
 func (p Protocol) New(endpoint, token, secret string, f *filter.Filter, client *http.Client) *Client {
+	return p.NewWithMetrics(endpoint, token, secret, f, client, nil)
+}
+
+// NewWithMetrics adds an optional observer for API attempts.
+func (p Protocol) NewWithMetrics(endpoint, token, secret string, f *filter.Filter, client *http.Client, m Observer) *Client {
 	transport := *client
 	transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Client{protocol: p, root: strings.TrimRight(endpoint, "/"), token: token, secret: []byte(secret), filter: f, http: &transport}
+	return &Client{metrics: m, protocol: p, root: strings.TrimRight(endpoint, "/"), token: token, secret: []byte(secret), filter: f, http: &transport}
 }
 
 // Identify records the authenticated bot ID before serving traffic.
@@ -78,6 +89,10 @@ func (c *Client) get(ctx context.Context, path string, out any) (http.Header, er
 	req.Header.Set("Authorization", "token "+c.token)
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
+	if c.metrics != nil {
+		limited := resp != nil && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden && (resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0"))
+		c.metrics.ObserveVCSRequest(c.protocol.Name, vcs.RequestOutcome(resp, limited))
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -88,3 +88,18 @@ func (e UnavailableError) Error() string { return string(e) }
 type UpstreamError string
 
 func (e UpstreamError) Error() string { return string(e) }
+
+// RequestOutcome classifies HTTP attempts using the provider's own rate limit signal.
+func RequestOutcome(resp *http.Response, limited bool) string {
+	switch {
+	case resp == nil:
+		return "transport_error"
+	case limited:
+		return "rate_limited"
+	case resp.StatusCode >= http.StatusInternalServerError:
+		return "server_error"
+	case resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices:
+		return "success"
+	}
+	return "client_error"
+}

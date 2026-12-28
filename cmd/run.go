@@ -19,7 +19,7 @@ func newRunCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			p, err := selectProvider(cmd.Context(), cfg, true)
+			p, err := selectProvider(cmd.Context(), cfg, true, nil)
 			if err != nil {
 				return err
 			}

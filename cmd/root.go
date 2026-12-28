@@ -153,7 +153,6 @@ func newQueue(ctx context.Context, cfg *config.Config, p *provider, m *metrics.M
 	return q, nil
 }
 
-
 func enqueueFor(q *jobQueue, trigger queue.Trigger) func(context.Context, string) error {
 	return func(ctx context.Context, fullName string) error {
 		_, err := q.Enqueue(ctx, fullName, trigger)
@@ -171,7 +170,7 @@ func runRoot(cmd *cobra.Command, _ []string) error {
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	m := metrics.New(registry)
-	p, err := selectProvider(cmd.Context(), cfg, false)
+	p, err := selectProvider(cmd.Context(), cfg, false, m)
 	if err != nil {
 		return err
 	}

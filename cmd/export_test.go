@@ -57,7 +57,11 @@ type Selection struct {
 }
 
 func Select(ctx context.Context, cfg *config.Config, manual bool) (Selection, error) {
-	p, err := selectProvider(ctx, cfg, manual)
+	return SelectWithMetrics(ctx, cfg, manual, nil)
+}
+
+func SelectWithMetrics(ctx context.Context, cfg *config.Config, manual bool, m providerMetrics) (Selection, error) {
+	p, err := selectProvider(ctx, cfg, manual, m)
 	if err != nil {
 		return Selection{}, err
 	}

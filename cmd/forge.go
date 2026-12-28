@@ -17,7 +17,7 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/vcs/forgeapi"
 )
 
-func forgeProvider(cfg *config.Config, manual bool, g config.Forge, protocol forgeapi.Protocol) (*provider, error) {
+func forgeProvider(cfg *config.Config, manual bool, g config.Forge, protocol forgeapi.Protocol, m forgeapi.Observer) (*provider, error) {
 	platform := protocol.Platform(g.Endpoint)
 	names := protocol.Names()
 	f := filter.NewWithNames(cfg.Repositories, cfg.Forks, names)
@@ -29,7 +29,7 @@ func forgeProvider(cfg *config.Config, manual bool, g config.Forge, protocol for
 	if err != nil {
 		return nil, err
 	}
-	client := protocol.New(platform.Endpoint, g.Token, g.WebhookSecret, f, httpClient)
+	client := protocol.NewWithMetrics(platform.Endpoint, g.Token, g.WebhookSecret, f, httpClient, m)
 	p.principal = client.Identify
 	p.issuer, p.lister, p.decoder = client, client, client
 	return p, nil

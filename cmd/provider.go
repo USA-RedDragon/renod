@@ -11,10 +11,16 @@ import (
 	"github.com/USA-RedDragon/renovate-server/internal/config"
 	"github.com/USA-RedDragon/renovate-server/internal/filter"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs"
+	"github.com/USA-RedDragon/renovate-server/internal/vcs/forgeapi"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs/forgejo"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs/gitea"
 	"github.com/USA-RedDragon/renovate-server/internal/vcs/github"
 )
+
+type providerMetrics interface {
+	github.Observer
+	forgeapi.Observer
+}
 
 type issuer interface {
 	vcs.Credentials
@@ -44,23 +50,23 @@ type provider struct {
 	retries   retries
 }
 
-func selectProvider(ctx context.Context, cfg *config.Config, manual bool) (*provider, error) {
+func selectProvider(ctx context.Context, cfg *config.Config, manual bool, m providerMetrics) (*provider, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	switch cfg.Provider {
 	case config.ProviderGitea:
-		return forgeProvider(cfg, manual, cfg.Gitea, gitea.Protocol())
+		return forgeProvider(cfg, manual, cfg.Gitea, gitea.Protocol(), m)
 	case config.ProviderForgejo:
-		return forgeProvider(cfg, manual, cfg.Forgejo, forgejo.Protocol())
+		return forgeProvider(cfg, manual, cfg.Forgejo, forgejo.Protocol(), m)
 	case config.ProviderGitHub:
-		return githubProvider(cfg, manual)
+		return githubProvider(cfg, manual, m)
 	default:
 		return nil, config.ErrInvalidProvider
 	}
 }
 
-func githubProvider(cfg *config.Config, manual bool) (*provider, error) {
+func githubProvider(cfg *config.Config, manual bool, m providerMetrics) (*provider, error) {
 	g := cfg.GitHub
 	platform := github.Platform(g.Endpoint)
 	names := github.Names()
@@ -69,7 +75,7 @@ func githubProvider(cfg *config.Config, manual bool) (*provider, error) {
 	if manual {
 		return p, nil
 	}
-	client, err := github.New(g.Endpoint, g.AppID, g.PrivateKey, &http.Client{Timeout: apiTimeout})
+	client, err := github.NewWithMetrics(g.Endpoint, g.AppID, g.PrivateKey, &http.Client{Timeout: apiTimeout}, m)
 	if err != nil {
 		return nil, err
 	}
