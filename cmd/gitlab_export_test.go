@@ -20,8 +20,19 @@ type GitLabProviderContract struct {
 	HasRetries bool
 }
 
+func GitLabListerForTest(ctx context.Context, cfg *config.Config, m *metrics.Metrics) (vcs.Lister, error) {
+	p, err := selectProvider(ctx, cfg, false, m)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.resolveBinding(ctx); err != nil {
+		return nil, err
+	}
+	return p.lister, nil
+}
+
 func SelectGitLabForTest(ctx context.Context, cfg *config.Config, manual, ready bool, enqueue webhook.EnqueueFunc) (GitLabProviderContract, error) {
-	p, err := selectProvider(ctx, cfg, manual)
+	p, err := selectProvider(ctx, cfg, manual, nil)
 	if err != nil {
 		return GitLabProviderContract{}, err
 	}

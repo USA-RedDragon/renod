@@ -12,7 +12,7 @@ import (
 
 const gitLabDeliveryTimeout = 6 * time.Second
 
-func gitLabProvider(cfg *config.Config, manual bool) (*provider, error) {
+func gitLabProvider(cfg *config.Config, manual bool, m gitlab.Observer) (*provider, error) {
 	settings := cfg.GitLab
 	platform, err := gitlab.Platform(settings.Endpoint)
 	if err != nil {
@@ -27,7 +27,7 @@ func gitLabProvider(cfg *config.Config, manual bool) (*provider, error) {
 	if manual {
 		return p, nil
 	}
-	client, err := gitlab.New(gitlab.Options{Endpoint: platform.Endpoint, Token: settings.Token, CAFile: settings.CAFile, ExcludeForks: !cfg.Forks})
+	client, err := gitlab.New(gitlab.Options{Endpoint: platform.Endpoint, Token: settings.Token, CAFile: settings.CAFile, ExcludeForks: !cfg.Forks, Observer: m})
 	if err != nil {
 		return nil, err
 	}

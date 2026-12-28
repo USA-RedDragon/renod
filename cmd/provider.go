@@ -62,7 +62,7 @@ func selectProvider(ctx context.Context, cfg *config.Config, manual bool, m prov
 	case config.ProviderGitHub:
 		return githubProvider(cfg, manual, m)
 	case config.ProviderGitLab:
-		return gitLabProvider(cfg, manual)
+		return gitLabProvider(cfg, manual, m)
 	default:
 		return nil, config.ErrInvalidProvider
 	}

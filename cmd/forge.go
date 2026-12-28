@@ -1,14 +1,9 @@
 package cmd
 
 import (
-	"bytes"
 	"crypto/tls"
-	"crypto/x509"
-	"encoding/pem"
 	"errors"
-	"fmt"
 	"net/http"
-	"os"
 	"time"
 
 	"github.com/USA-RedDragon/renovate-server/internal/config"
@@ -40,29 +35,9 @@ func forgeClient(path string) (*http.Client, error) {
 	if path == "" {
 		return client, nil
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read forge CA bundle: %w", err)
-	}
-	roots, err := x509.SystemCertPool()
+	roots, err := vcs.LoadCABundle(path, false)
 	if err != nil {
 		return nil, err
-	}
-	for {
-		data = bytes.TrimSpace(data)
-		block, rest := pem.Decode(data)
-		if block == nil || block.Type != "CERTIFICATE" || !bytes.HasPrefix(data, []byte("-----BEGIN CERTIFICATE-----")) {
-			return nil, errors.New("invalid forge CA bundle")
-		}
-		cert, err := x509.ParseCertificate(block.Bytes)
-		if err != nil {
-			return nil, fmt.Errorf("parse forge CA certificate: %w", err)
-		}
-		roots.AddCert(cert)
-		if len(bytes.TrimSpace(rest)) == 0 {
-			break
-		}
-		data = rest
 	}
 	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {

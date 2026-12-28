@@ -6,14 +6,13 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
-	"os"
+
 	"path"
 	"strconv"
 	"strings"
@@ -43,6 +42,12 @@ type Options struct {
 	Token        string
 	CAFile       string
 	ExcludeForks bool
+	Observer     Observer
+}
+
+// Observer records HTTP attempts by provider and outcome.
+type Observer interface {
+	ObserveVCSRequest(provider, outcome string)
 }
 
 // Client uses the worker token for discovery, identity and access checks.
@@ -51,6 +56,7 @@ type Client struct {
 	token        string
 	excludeForks bool
 	http         *http.Client
+	observer     Observer
 	requests     chan struct{}
 	identity     chan struct{}
 	botID        atomic.Int64
@@ -87,9 +93,9 @@ func New(opts Options) (*Client, error) {
 	}
 	var pool *x509.CertPool
 	if opts.CAFile != "" {
-		pool, err = roots(opts.CAFile)
+		pool, err = vcs.LoadCABundle(opts.CAFile, true)
 		if err != nil {
-			return nil, err
+			return nil, errors.New("cannot load gitlab.ca-file as a PEM CA bundle")
 		}
 	}
 	transport := &http.Transport{
@@ -104,42 +110,13 @@ func New(opts Options) (*Client, error) {
 		ForceAttemptHTTP2:      true,
 	}
 	return &Client{
-		endpoint: endpoint, token: opts.Token, excludeForks: opts.ExcludeForks,
+		endpoint: endpoint, token: opts.Token, excludeForks: opts.ExcludeForks, observer: opts.Observer,
 		requests: make(chan struct{}, maxRequests), identity: make(chan struct{}, 1),
 		http: &http.Client{
 			Transport: transport, Timeout: requestTimeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}, nil
-}
-
-func roots(file string) (*x509.CertPool, error) {
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return nil, errors.New("cannot read GitLab CA file")
-	}
-	pool, err := x509.SystemCertPool()
-	if err != nil {
-		return nil, errors.New("cannot load system trust for GitLab")
-	}
-	for rest := strings.TrimSpace(string(data)); ; {
-		if !strings.HasPrefix(rest, "-----BEGIN CERTIFICATE-----") {
-			return nil, errors.New("invalid GitLab CA certificate bundle")
-		}
-		block, after := pem.Decode([]byte(rest))
-		if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) != 0 {
-			return nil, errors.New("invalid GitLab CA certificate bundle")
-		}
-		cert, err := x509.ParseCertificate(block.Bytes)
-		if err != nil {
-			return nil, errors.New("invalid GitLab CA certificate bundle")
-		}
-		pool.AddCert(cert)
-		rest = strings.TrimSpace(string(after))
-		if rest == "" {
-			return pool, nil
-		}
-	}
 }
 
 func opaqueToken(value string) bool {
@@ -192,6 +169,10 @@ func (c *Client) request(ctx context.Context, method, target string, body io.Rea
 
 func (c *Client) do(ctx context.Context, req *http.Request, out any) (http.Header, error) {
 	resp, err := c.http.Do(req)
+	limited := resp != nil && (resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden && isQuotaResponse(resp.Header)))
+	if c.observer != nil {
+		c.observer.ObserveVCSRequest(Name, vcs.RequestOutcome(resp, limited))
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -199,7 +180,7 @@ func (c *Client) do(ctx context.Context, req *http.Request, out any) (http.Heade
 		return nil, vcs.UpstreamError("GitLab API request failed")
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden && isQuotaResponse(resp.Header)) {
+	if limited {
 		c.cooldown(resp.Header)
 		return nil, errRateLimited
 	}
