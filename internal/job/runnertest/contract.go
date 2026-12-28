@@ -31,6 +31,7 @@ func Run(t *testing.T, factory Factory) {
 		"priority and capacity":    priority,
 	})
 	run(t, factory, 1, map[string]func(*suite){"transient failure": transientFailure})
+	run(t, factory, 8, map[string]func(*suite){"parallel cleanup": parallelCleanup})
 }
 
 // Handoff checks that even a stale leader cannot exceed a single slot.
