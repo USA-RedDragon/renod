@@ -96,6 +96,8 @@ jobs:
   #   example: ""
   # Local and Docker: absolute path to a trusted standalone Renovate configuration, not the server configuration
   # worker-config: ""
+  # Local and Docker: retry runs when Renovate reports a rate limit. For Kubernetes, use the renod/retry-on-rate-limit Job template annotation
+  retry-on-rate-limit: false
   # Path of the Kubernetes Job manifest that each run is made from
   template: "job.yaml"
   # Number of Renovate Jobs that run at the same time

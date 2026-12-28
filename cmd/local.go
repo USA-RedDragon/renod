@@ -77,7 +77,15 @@ func (q *jobQueue) useHost(store *host.Store, jobs config.Jobs, p *provider, m *
 	if jobs.Deadline != nil {
 		platform.Deadline = *jobs.Deadline
 	}
-	spec := runner.Spec{Concurrency: jobs.Concurrency, Platform: platform, Command: jobs.Command, Config: jobs.WorkerConfig, Env: jobs.Env, Retention: jobs.Retention}
+	spec := runner.Spec{
+		Concurrency:      jobs.Concurrency,
+		Platform:         platform,
+		Command:          jobs.Command,
+		Config:           jobs.WorkerConfig,
+		Env:              jobs.Env,
+		Retention:        jobs.Retention,
+		RetryOnRateLimit: jobs.RetryOnRateLimit,
+	}
 	var backend job.Runner
 	check := store.Check
 	if jobs.Runner == config.RunnerDocker {

@@ -21,6 +21,9 @@ func (j Jobs) validate() error {
 	}
 	switch j.Runner {
 	case RunnerKubernetes:
+		if j.RetryOnRateLimit {
+			return errors.New("jobs.retry-on-rate-limit requires jobs.runner=local or docker; for Kubernetes, use the renod/retry-on-rate-limit Job template annotation")
+		}
 		if j.hasHostSettings() {
 			return errors.New("host worker settings require jobs.runner=local or docker")
 		}

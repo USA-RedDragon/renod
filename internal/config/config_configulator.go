@@ -65,16 +65,17 @@ type dockerShadow struct {
 }
 
 type jobsShadow struct {
-	Runner       *string            `json:"runner"        toml:"runner"        yaml:"runner"`
-	Docker       *dockerShadow      `json:"docker"        toml:"docker"        yaml:"docker"`
-	StateDir     *string            `json:"state-dir"     toml:"state-dir"     yaml:"state-dir"`
-	Deadline     *impl.Duration     `json:"deadline"      toml:"deadline"      yaml:"deadline"`
-	Retention    *impl.Duration     `json:"retention"     toml:"retention"     yaml:"retention"`
-	Command      *[]string          `json:"command"       toml:"command"       yaml:"command"`
-	Env          *map[string]string `json:"env"           toml:"env"           yaml:"env"`
-	WorkerConfig *string            `json:"worker-config" toml:"worker-config" yaml:"worker-config"`
-	Template     *string            `json:"template"      toml:"template"      yaml:"template"`
-	Concurrency  *int               `json:"concurrency"   toml:"concurrency"   yaml:"concurrency"`
+	Runner           *string            `json:"runner"              toml:"runner"              yaml:"runner"`
+	Docker           *dockerShadow      `json:"docker"              toml:"docker"              yaml:"docker"`
+	StateDir         *string            `json:"state-dir"           toml:"state-dir"           yaml:"state-dir"`
+	Deadline         *impl.Duration     `json:"deadline"            toml:"deadline"            yaml:"deadline"`
+	Retention        *impl.Duration     `json:"retention"           toml:"retention"           yaml:"retention"`
+	Command          *[]string          `json:"command"             toml:"command"             yaml:"command"`
+	Env              *map[string]string `json:"env"                 toml:"env"                 yaml:"env"`
+	WorkerConfig     *string            `json:"worker-config"       toml:"worker-config"       yaml:"worker-config"`
+	RetryOnRateLimit *bool              `json:"retry-on-rate-limit" toml:"retry-on-rate-limit" yaml:"retry-on-rate-limit"`
+	Template         *string            `json:"template"            toml:"template"            yaml:"template"`
+	Concurrency      *int               `json:"concurrency"         toml:"concurrency"         yaml:"concurrency"`
 }
 
 type kubernetesShadow struct {
@@ -147,6 +148,8 @@ func configApplyDefaults(cfg *Config, sep string, set configulator.SetOrigin) er
 		cfg.Jobs.Command = lst
 		set("jobs.command", configulator.LayerDefault, "default tag")
 	}
+	cfg.Jobs.RetryOnRateLimit = false
+	set("jobs.retry-on-rate-limit", configulator.LayerDefault, "default tag")
 	cfg.Jobs.Template = "job.yaml"
 	set("jobs.template", configulator.LayerDefault, "default tag")
 	cfg.Jobs.Concurrency = 2
@@ -362,6 +365,10 @@ func (s *configShadow) applyTo(cfg *Config, _ string, set configulator.SetOrigin
 		if s.Jobs.WorkerConfig != nil {
 			cfg.Jobs.WorkerConfig = *s.Jobs.WorkerConfig
 			set("jobs.worker-config", configulator.LayerFile, file)
+		}
+		if s.Jobs.RetryOnRateLimit != nil {
+			cfg.Jobs.RetryOnRateLimit = *s.Jobs.RetryOnRateLimit
+			set("jobs.retry-on-rate-limit", configulator.LayerFile, file)
 		}
 		if s.Jobs.Template != nil {
 			cfg.Jobs.Template = *s.Jobs.Template
@@ -635,6 +642,19 @@ func configApplyEnv(cfg *Config, ec configulator.EnvContext, set configulator.Se
 		cfg.Jobs.WorkerConfig = v
 		set("jobs.worker-config", configulator.LayerEnv, n)
 	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "jobs", "retry-on-rate-limit"); ok {
+		p, err := strconv.ParseBool(v)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.retry-on-rate-limit",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.Jobs.RetryOnRateLimit = p
+		set("jobs.retry-on-rate-limit", configulator.LayerEnv, n)
+	}
 	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "jobs", "template"); ok {
 		cfg.Jobs.Template = v
 		set("jobs.template", configulator.LayerEnv, n)
@@ -712,6 +732,7 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 		"jobs" + o.Separator + "retention",
 		"jobs" + o.Separator + "command",
 		"jobs" + o.Separator + "worker-config",
+		"jobs" + o.Separator + "retry-on-rate-limit",
 		"jobs" + o.Separator + "template",
 		"jobs" + o.Separator + "concurrency",
 		"kubernetes" + o.Separator + "namespace",
@@ -771,10 +792,11 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 	fs.StringSlice(names[37], nil, "Local and Docker: renovate or an absolute executable, followed by literal arguments")
 	fs.Lookup(names[37]).DefValue = "[renovate]"
 	fs.String(names[38], "", "Local and Docker: absolute path to a trusted standalone Renovate configuration, not the server configuration")
-	fs.String(names[39], "job.yaml", "Path of the Kubernetes Job manifest that each run is made from")
-	fs.Var(impl.NewInt(2), names[40], "Number of Renovate Jobs that run at the same time")
-	fs.String(names[41], "", "Namespace of the Jobs. Defaults to the namespace of the pod")
-	fs.String(names[42], "", "Path of a kubeconfig file. Defaults to the service account of the pod")
+	fs.Bool(names[39], false, "Local and Docker: retry runs when Renovate reports a rate limit. For Kubernetes, use the renod/retry-on-rate-limit Job template annotation")
+	fs.String(names[40], "job.yaml", "Path of the Kubernetes Job manifest that each run is made from")
+	fs.Var(impl.NewInt(2), names[41], "Number of Renovate Jobs that run at the same time")
+	fs.String(names[42], "", "Namespace of the Jobs. Defaults to the namespace of the pod")
+	fs.String(names[43], "", "Path of a kubeconfig file. Defaults to the service account of the pod")
 	return nil
 }
 
@@ -1247,6 +1269,18 @@ func configApplyPFlags(cfg *Config, fs *pflag.FlagSet, o *cpflag.Options, _ stri
 		}
 		cfg.Jobs.WorkerConfig = v
 		set("jobs.worker-config", configulator.LayerCLI, "--"+n)
+	}
+	if n := "jobs" + o.Separator + "retry-on-rate-limit"; fs.Changed(n) {
+		v, err := fs.GetBool(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "jobs.retry-on-rate-limit",
+				Source: "--" + n,
+			}
+		}
+		cfg.Jobs.RetryOnRateLimit = v
+		set("jobs.retry-on-rate-limit", configulator.LayerCLI, "--"+n)
 	}
 	if n := "jobs" + o.Separator + "template"; fs.Changed(n) {
 		v, err := fs.GetString(n)
@@ -2133,6 +2167,19 @@ func (s *jobsShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
 			default:
 				return configJSONError(path+".worker-config", v, fmt.Errorf("expected a string, got %v", v.Kind()))
 			}
+		case "retry-on-rate-limit":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindTrue, jsontext.KindFalse:
+				b := v.Bool()
+				s.RetryOnRateLimit = &b
+			default:
+				return configJSONError(path+".retry-on-rate-limit", v, fmt.Errorf("expected a bool, got %v", v.Kind()))
+			}
 		case "template":
 			v, err := dec.ReadToken()
 			if err != nil {
@@ -2404,6 +2451,7 @@ func (c Config) PrintConfig() string {
 	fmt.Fprintf(&b, "jobs.command = %v\n", c.Jobs.Command)
 	fmt.Fprintf(&b, "jobs.env = %v\n", c.Jobs.Env)
 	fmt.Fprintf(&b, "jobs.worker-config = %v\n", c.Jobs.WorkerConfig)
+	fmt.Fprintf(&b, "jobs.retry-on-rate-limit = %v\n", c.Jobs.RetryOnRateLimit)
 	fmt.Fprintf(&b, "jobs.template = %v\n", c.Jobs.Template)
 	fmt.Fprintf(&b, "jobs.concurrency = %v\n", c.Jobs.Concurrency)
 	fmt.Fprintf(&b, "kubernetes.namespace = %v\n", c.Kubernetes.Namespace)
