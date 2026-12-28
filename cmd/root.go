@@ -251,9 +251,11 @@ func (q *jobQueue) bindOnce(ctx context.Context) error {
 	return q.bind(attempt)
 }
 
-func runTerm(term context.Context, q *job.Controller, gh retries, scheduled func(context.Context)) {
+func runTerm(term context.Context, q *job.Controller, retry retries, scheduled func(context.Context)) {
 	var workers sync.WaitGroup
-	workers.Go(func() { gh.RunRevocations(term) })
+	if retry != nil {
+		workers.Go(func() { retry.RunRevocations(term) })
+	}
 	if scheduled != nil {
 		workers.Go(func() { scheduled(term) })
 	}

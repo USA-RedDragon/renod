@@ -143,14 +143,18 @@ func providerSecret(t *testing.T, w http.ResponseWriter, r *http.Request, endpoi
 	if r.URL.Path != "/api/v1/namespaces/renovate/secrets/renovate-server-provider" {
 		return false
 	}
+	writeBinding(t, w, vcs.NewBinding(github.Platform(endpoint), "1", true))
+	return true
+}
+
+func writeBinding(t *testing.T, w http.ResponseWriter, b vcs.Binding) {
+	t.Helper()
 	immutable := true
-	b := vcs.NewBinding(github.Platform(endpoint), "1", true)
 	s := corev1.Secret{TypeMeta: metav1.TypeMeta{Kind: "Secret", APIVersion: "v1"}, ObjectMeta: metav1.ObjectMeta{Name: "renovate-server-provider", Labels: map[string]string{"app.kubernetes.io/managed-by": "renovate-server"}}, Immutable: &immutable, Data: map[string][]byte{"instance": []byte(b.Instance), "principal": []byte(b.Principal)}}
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(s); err != nil {
 		t.Error(err)
 	}
-	return true
 }
 
 func TestRootReportsListenFailure(t *testing.T) {

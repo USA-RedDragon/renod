@@ -42,7 +42,7 @@ func TestForgeProvider(t *testing.T) {
 			if _, err = cmd.Select(t.Context(), cfg, false); err == nil {
 				t.Fatal("accepted malformed CA")
 			}
-			f.CAFile = fileFixture(t, "test.pem", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw})))
+			f.CAFile = forgeCA(t, s)
 			cfg.Gitea, cfg.Forgejo = f, f
 			selected, err := cmd.Select(t.Context(), cfg, false)
 			if err != nil {
@@ -64,7 +64,7 @@ func TestForgeAuthRetry(t *testing.T) {
 				const secret = "fixture-not-for-logs"
 				s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, secret, status) }))
 				defer s.Close()
-				f := config.Forge{Endpoint: s.URL, Token: secret, CAFile: fileFixture(t, "test.pem", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw})))}
+				f := config.Forge{Endpoint: s.URL, Token: secret, CAFile: forgeCA(t, s)}
 				_, err := cmd.Select(t.Context(), &config.Config{Provider: provider, Gitea: f, Forgejo: f}, false)
 				if err == nil || cmd.Permanent(err) || strings.Contains(err.Error(), secret) || strings.Count(err.Error(), provider+".token") != 1 || !strings.Contains(err.Error(), fmt.Sprint(status)) {
 					t.Errorf("%d: expected retryable error naming the token setting and status without its value", status)
@@ -72,4 +72,9 @@ func TestForgeAuthRetry(t *testing.T) {
 			}
 		})
 	}
+}
+
+func forgeCA(t *testing.T, s *httptest.Server) string {
+	t.Helper()
+	return fileFixture(t, "test.pem", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw})))
 }
