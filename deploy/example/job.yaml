@@ -27,7 +27,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: renovate
-          image: ghcr.io/renovatebot/renovate:45.56.1-full@sha256:4e435675102f4823a918e08d90593acc6fe8fddd83a3d636d44dfec450727c47
+          image: ghcr.io/renovatebot/renovate:45.61.2-full@sha256:b5e145107ab030148b9b3daf54b03ff04c3610a810bcec5d72a5241d0e79d0fe
           args:
             - node
             - --input-type=commonjs
